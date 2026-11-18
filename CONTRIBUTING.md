@@ -11,6 +11,10 @@ Thank you for helping improve PulsePing.
 
 ## Build and validation
 
+See [development and regression testing](docs/development.md) for the SDK baseline,
+the default validation suite and separately invoked known-defect checks. The
+[proposed v1.0.5 plan](docs/v1.0.5-plan.md) records stabilization acceptance criteria.
+
 Run:
 
 ```powershell
