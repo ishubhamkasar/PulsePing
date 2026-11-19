@@ -1,6 +1,6 @@
 # Development and validation
 
-WS01 retains application version **1.0.4**. Run from the repository root on
+WS02 retains application version **1.0.4**. Run from the repository root on
 Windows x64 with PowerShell 7 and the .NET Windows Desktop SDK components.
 The headless tests still instantiate WinForms controls and require Windows;
 they are not cross-platform tests or visual smoke tests.
@@ -55,7 +55,8 @@ dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj
 
 The original updater test source is unchanged: seven PASS output groups cover
 ten explicit scenario checks (several checks are bundled in the final group).
-The regression suite reports **13 tests**, pass/fail totals and zero skipped tests.
+The regression suite reports **39 tests** (13 baseline, D01–D03 and 23 lifecycle
+checks), pass/fail totals and zero skipped tests.
 Use `dotnet run`, not `dotnet test`: these are dependency-light console runners,
 not test-adapter projects. Neither suite participates in production packaging.
 Existing CI runs the original updater suite only; wiring the new suite into CI
@@ -69,8 +70,9 @@ pwsh ./scripts/Test-Baseline.ps1 -KnownDefects
 dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj -- --known-defects
 ```
 
-On the unchanged v1.0.4 implementation all **8 tests fail**, and the runner exits
-**1**. Each assertion specifies the desired repaired behavior and prints actual
+On WS02, **3 tests pass and 5 fail**, and the runner exits **1**. D01–D03 also
+run in the default suite; all eight remain available here for comparison with
+WS01, where all eight failed. Each assertion specifies repaired behavior and prints actual
 evidence. Failures are not skipped, swallowed, or reported as successful tests.
 Unexpected passes are printed as PASS and must be reviewed; after an approved
 repair, move that case into the default suite. Unknown arguments exit 2.
@@ -85,7 +87,6 @@ state. Renames will fail visibly instead of silently losing coverage.
 
 Test-only global aliases substitute these boundaries in that compilation:
 
-- `Ping`/`PingReply`: controlled task completions, no network requests.
 - `Form`: real WinForms subclass whose Show/Activate/modal display is suppressed.
   This permits production detach/reparent logic without displaying windows or
   triggering MainForm's Shown startup update check.
@@ -98,16 +99,20 @@ test. The form substitute does not prove native focus, pinning, rendering, close
 events or DPI behavior. The original updater suite tests real UpdateChecker
 with an injected HTTP handler. Its optional `--live` mode is not used here.
 
-Tests execute sequentially on an STA thread. Controlled completions are pumped
+Monitoring uses the real production MonitorSession with injected IPingTransport,
+manual IMonitorScheduler and clock. The transport deliberately ignores cancellation
+so generation checks must reject stale results. No test ping sends network traffic.
+Tests execute sequentially on an STA thread using a controlled SynchronizationContext.
+WinForms context auto-install is disabled only in the test runner. Controlled completions are pumped
 with a bounded 3-second deadline; a timeout fails instead of waiting indefinitely.
 No sleep chooses when a ping reply arrives. Large-layout tests use a fixed client
 viewport, not a required display resolution. Fixture paths are unique temporary
 directories retained and printed for diagnosis; they contain synthetic hosts only.
 Paused imports never start monitoring. No updater installation/replacement is run.
 
-The aliases are a temporary bridge until approved production seams exist. They
-must be reviewed if production code starts using fully qualified networking or
-new display APIs. See [the coverage matrix and seam contracts](v1.0.5-plan.md).
+The remaining display/dialog aliases must be reviewed if production starts using
+new display APIs. Native threading/rendering observations and test limits are
+recorded in [WS02 monitoring](ws02-monitoring.md).
 
 ## Standalone packaging without losing prior artifacts
 
@@ -128,5 +133,5 @@ git diff -- src .github/workflows
 git status --short
 ```
 
-The executable must remain version **1.0.4.0**, x64 and unsigned for WS01.
+The executable must remain version **1.0.4.0**, x64 and unsigned for WS02.
 Build outputs, logs, caches, downloaded SDKs and workstation paths stay untracked.

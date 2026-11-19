@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Drawing.Drawing2D;
-using System.Net.NetworkInformation;
 using System.ComponentModel;
 using System.Text.Json;
 
@@ -378,6 +377,10 @@ internal sealed class MainForm : Form
     private void AddCard(bool focus, HostDefinition? definition = null)
     {
         var card = new MonitorCard(_theme);
+        // Detached cards are no longer in _cards, but still share app lifetime.
+        FormClosedEventHandler stopOnShutdown = (_, _) => card.Dispose();
+        FormClosed += stopOnShutdown;
+        card.Disposed += (_, _) => FormClosed -= stopOnShutdown;
         card.RemoveRequested += RemoveCard;
         card.PopOutRequested += PopOutCard;
         if (definition is not null) card.LoadDefinition(definition);
@@ -966,21 +969,18 @@ internal sealed class MonitorCard : Control
         AutoPopDelay = 5000,
         ShowAlways = true
     };
-    private readonly System.Windows.Forms.Timer _pingTimer = new() { Interval = 1000 };
+    private readonly MonitorSession _session;
     private readonly System.Windows.Forms.Timer _animationTimer = new() { Interval = 15 };
     private readonly System.Diagnostics.Stopwatch _animationClock = System.Diagnostics.Stopwatch.StartNew();
-    private readonly List<PingEvent> _events = [];
-    private readonly List<long?> _history = [];
+    private IReadOnlyList<PingEvent> _events => _session.Statistics.Events;
+    private IReadOnlyList<long?> _history => _session.Statistics.History;
     private AppTheme _theme;
-    private string _target = "";
-    private string _status = "";
-    private bool _probing;
-    private bool _paused;
+    private string _target => _session.Target;
+    private string _status => _session.Status;
+    private bool _paused => _session.Paused;
     private bool _detached;
-    private int _intervalSeconds = 1;
-    private int _timeoutMs = 900;
-    private int _attempts;
-    private int _failures;
+    private int _intervalSeconds => _session.IntervalSeconds;
+    private int _timeoutMs => _session.TimeoutMs;
     private float _phase;
     private float _pauseButtonWidth = 86;
     private float _pauseButtonTargetWidth = 86;
@@ -990,8 +990,11 @@ internal sealed class MonitorCard : Control
     public event Action<MonitorCard>? PopOutRequested;
     public string Address => _target;
 
-    public MonitorCard(AppTheme theme)
+    public MonitorCard(AppTheme theme) : this(theme, new NativePingTransport(), new WinFormsMonitorScheduler()) { }
+
+    internal MonitorCard(AppTheme theme, IPingTransport transport, IMonitorScheduler scheduler)
     {
+        _session = new MonitorSession(transport, scheduler);
         _theme = theme;
         Font = Typography.Interface(9.5f);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -1046,7 +1049,7 @@ internal sealed class MonitorCard : Control
         Controls.Add(_settingsButton);
         BindFeatureTip(_settingsButton, () => "Monitor settings");
 
-        _pingTimer.Tick += async (_, _) => await ProbeAsync();
+        _session.Changed += SessionChanged;
         _animationTimer.Tick += (_, _) =>
         {
             double now = _animationClock.Elapsed.TotalSeconds;
@@ -1102,57 +1105,30 @@ internal sealed class MonitorCard : Control
 
     public void LoadDefinition(HostDefinition definition)
     {
-        _target = definition.Address?.Trim() ?? "";
-        _intervalSeconds = Math.Clamp(definition.IntervalSeconds, 1, 60);
-        _timeoutMs = Math.Clamp(definition.TimeoutMs, 100, 5000);
-        _address.Text = _target;
+        _session.Configure(definition.IntervalSeconds, definition.TimeoutMs);
+        _session.Start(definition.Address ?? "", newStatisticsSession: true);
+        _address.Text = _session.Target;
         SetPaused(definition.Paused);
-        if (!_paused && !string.IsNullOrWhiteSpace(_target))
-        {
-            _pingTimer.Interval = _intervalSeconds * 1000;
-            _pingTimer.Start();
-            _ = ProbeAsync();
-        }
     }
 
     public void SetPaused(bool paused)
     {
-        _paused = paused;
-        if (_paused)
-        {
-            _pingTimer.Stop();
-            if (!string.IsNullOrWhiteSpace(_target)) _status = "Paused";
-        }
-        else if (!string.IsNullOrWhiteSpace(_target))
-        {
-            _pingTimer.Interval = _intervalSeconds * 1000;
-            _pingTimer.Start();
-            _status = "Waiting";
-            _ = ProbeAsync();
-        }
-        UpdateChildSurfaces();
-        Invalidate();
+        if (paused) _session.Pause();
+        else { _session.Resume(); _ = ProbeAsync(); }
     }
 
     private void ShowSettings()
     {
         using var dialog = new HostSettingsDialog(_theme, _intervalSeconds, _timeoutMs, _paused);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
-        _intervalSeconds = dialog.IntervalSeconds;
-        _timeoutMs = dialog.TimeoutMs;
-        _pingTimer.Interval = _intervalSeconds * 1000;
+        _session.Configure(dialog.IntervalSeconds, dialog.TimeoutMs);
         SetPaused(dialog.Paused);
     }
 
     public void ClearMonitor()
     {
-        _pingTimer.Stop();
-        _target = "";
-        _status = "";
-        _paused = false;
-        _attempts = _failures = 0;
-        _events.Clear();
-        _history.Clear();
+        _session.Clear();
+        _lastEventAnimationSeconds = double.NegativeInfinity;
         _address.Clear();
         _address.Focus();
         UpdateChildSurfaces();
@@ -1264,49 +1240,19 @@ internal sealed class MonitorCard : Control
         string address = _address.Text.Trim();
         if (string.IsNullOrWhiteSpace(address)) { _address.Focus(); return; }
         if (!string.Equals(address, _target, StringComparison.OrdinalIgnoreCase))
-        {
-            _target = address;
-            _status = "Waiting";
-            _attempts = _failures = 0;
-            _events.Clear();
-            _history.Clear();
-        }
+            _lastEventAnimationSeconds = double.NegativeInfinity;
         if (!string.Equals(_address.Text, address, StringComparison.Ordinal))
             _address.Text = address;
-        _paused = false;
-        UpdateChildSurfaces();
-        _pingTimer.Interval = _intervalSeconds * 1000;
-        _pingTimer.Start();
+        _session.Start(address);
         _ = ProbeAsync();
     }
 
-    private async Task ProbeAsync()
-    {
-        if (_probing || _paused || string.IsNullOrWhiteSpace(_target)) return;
-        _probing = true;
-        _status = "Waiting";
-        Invalidate();
-        bool success = false;
-        long latency = 0;
-        try
-        {
-            using var ping = new Ping();
-            PingReply reply = await ping.SendPingAsync(_target, _timeoutMs);
-            success = reply.Status == IPStatus.Success;
-            latency = success ? Math.Max(1, reply.RoundtripTime) : 0;
-        }
-        catch { success = false; }
+    private Task ProbeAsync() => _session.ProbeAsync();
 
-        if (IsDisposed) return;
-        _attempts++;
-        if (!success) _failures++;
-        _status = success ? "Online" : "Offline";
-        _events.Add(new PingEvent(DateTime.Now, success, latency));
-        _lastEventAnimationSeconds = _animationClock.Elapsed.TotalSeconds;
-        _history.Add(success ? latency : null);
-        if (_events.Count > 50) _events.RemoveAt(0);
-        if (_history.Count > 60) _history.RemoveAt(0);
-        _probing = false;
+    private void SessionChanged(bool acceptedResponse)
+    {
+        if (IsDisposed || Disposing) return;
+        if (acceptedResponse) _lastEventAnimationSeconds = _animationClock.Elapsed.TotalSeconds;
         UpdateChildSurfaces();
         Invalidate();
     }
@@ -1397,9 +1343,8 @@ internal sealed class MonitorCard : Control
         float statsValueY = Height - 112;
         DrawResponseStream(g, cardColor, firstY, statsLabelY - 6);
 
-        var good = _history.Where(x => x.HasValue).Select(x => x!.Value).ToArray();
-        string average = good.Length == 0 ? "—" : $"{good.Average():0} ms";
-        string loss = _attempts == 0 ? "0%" : $"{_failures * 100.0 / _attempts:0}%";
+        string average = _session.Statistics.AverageLatency is double value ? $"{value:0} ms" : "—";
+        string loss = $"{_session.Statistics.LossPercent:0}%";
         string[] labels = ["AVERAGE", "PACKET LOSS", "INTERVAL"];
         string[] values = [average, loss, $"{_intervalSeconds}s"];
         for (int i = 0; i < 3; i++)
@@ -1656,9 +1601,9 @@ internal sealed class MonitorCard : Control
     {
         if (disposing)
         {
-            _pingTimer.Stop();
+            _session.Changed -= SessionChanged;
+            _session.Dispose();
             _animationTimer.Stop();
-            _pingTimer.Dispose();
             _animationTimer.Dispose();
             _toolTips.Dispose();
         }

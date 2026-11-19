@@ -5,12 +5,14 @@ using PulsePingNative;
 
 namespace PulsePingChecks;
 
-internal static class Checks
+internal static partial class Checks
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static string root = "";
-    private static T Field<T>(object item, string name) => (T)(item.GetType().GetField(name, Private)
-        ?? throw new MissingFieldException(item.GetType().Name, name)).GetValue(item)!;
+    private static readonly ControlledUiContext Ui = new();
+    private static T Field<T>(object item, string name) => (T)(item.GetType().GetField(name, Private)?.GetValue(item)
+        ?? item.GetType().GetProperty(name, Private)?.GetValue(item)
+        ?? throw new MissingFieldException(item.GetType().Name, name));
     private static void Set(object item, string name, object value) => (item.GetType().GetField(name, Private)
         ?? throw new MissingFieldException(item.GetType().Name, name)).SetValue(item, value);
     private static object? Call(object item, string name, params object[] args) => (item.GetType().GetMethod(name, Private)
@@ -20,19 +22,24 @@ internal static class Checks
         if (!value) throw new InvalidOperationException(evidence);
     }
     private static Task Probe(MonitorCard card) => (Task)Call(card, "ProbeAsync")!;
+    private static MonitorSession Session(MonitorCard card) => Field<MonitorSession>(card, "_session");
     private static MonitorCard Card()
     {
-        var card = new MonitorCard(Themes.Light);
-        Set(card, "_target", "127.0.0.1");
+        var card = new MonitorCard(Themes.Light, new ControlledPing(), new ControlledScheduler());
+        Session(card).Start("127.0.0.1");
         return card;
     }
     private static void Finish(Task task, int request, IPStatus status = IPStatus.Success, long latency = 123)
     {
-        ControlledPing.Requests[request].Completion.SetResult(new(status, latency));
+        ControlledPing.Requests[request].Completion.SetResult(new(status == IPStatus.Success, latency));
+        Drain(task);
+    }
+    private static void Drain(Task task)
+    {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (!task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(3))
         {
-            Application.DoEvents();
+            Ui.Pump();
             Thread.Sleep(1);
         }
         Assert(task.IsCompleted, "Controlled continuation did not finish within 3 seconds");
@@ -64,12 +71,14 @@ internal static class Checks
         }
         bool defects = args.Length == 1;
         ApplicationConfiguration.Initialize();
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        SynchronizationContext.SetSynchronizationContext(Ui);
         root = Path.Combine(Path.GetTempPath(), "PulsePing-regressions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        (string Name, Action Body)[] cases = defects ? Defects() : Baseline();
+        (string Name, Action Body)[] cases = defects ? Defects() : [.. Baseline(), .. Defects().Take(3), .. Lifecycle()];
         Console.WriteLine(defects
             ? "KNOWN DEFECTS: assertions describe repaired behavior; failures remain failures (exit 1)."
-            : "BASELINE: passing characterization checks; no known-defect assertions are included.");
+            : "BASELINE + WS02: characterization and repaired lifecycle regression checks.");
         int failed = 0;
         foreach (var test in cases)
         {
@@ -105,15 +114,15 @@ internal static class Checks
             using var card = Card(); var first = Probe(card); var second = Probe(card);
             Assert(second.IsCompleted && ControlledPing.Requests.Count == 1, "More than one in-flight request");
             Finish(first, 0);
-            Assert(Field<int>(card, "_attempts") == 1, "Duplicate completion counted");
+            Assert(Session(card).Statistics.Attempts == 1, "Duplicate completion counted");
         }),
         ("B03 independent hosts may complete out of order", () =>
         {
-            using var a = Card(); using var b = Card(); Set(b, "_target", "::1");
+            using var a = Card(); using var b = Card(); Session(b).Start("::1");
             var first = Probe(a); var second = Probe(b);
             Finish(second, 1, latency: 20); Finish(first, 0, latency: 10);
-            Assert(Field<List<long?>>(a, "_history").SequenceEqual(new long?[] { 10 }) &&
-                Field<List<long?>>(b, "_history").SequenceEqual(new long?[] { 20 }), "Cross-host contamination");
+            Assert(Field<IReadOnlyList<long?>>(a, "_history").SequenceEqual(new long?[] { 10 }) &&
+                Field<IReadOnlyList<long?>>(b, "_history").SequenceEqual(new long?[] { 20 }), "Cross-host contamination");
         }),
         ("B04 success/failure statistics", () =>
         {
@@ -121,19 +130,19 @@ internal static class Checks
             Finish(Probe(card), 0, latency: 10);
             Finish(Probe(card), 1, IPStatus.TimedOut, 0);
             Finish(Probe(card), 2, latency: 30);
-            Assert(Field<int>(card, "_attempts") == 3 && Field<int>(card, "_failures") == 1 &&
-                Field<List<long?>>(card, "_history").SequenceEqual(new long?[] { 10, null, 30 }), "Expected 3 attempts, 1 failure and [10,null,30]");
+            Assert(Session(card).Statistics.Attempts == 3 && Session(card).Statistics.Failures == 1 &&
+                Field<IReadOnlyList<long?>>(card, "_history").SequenceEqual(new long?[] { 10, null, 30 }), "Expected 3 attempts, 1 failure and [10,null,30]");
         }),
         ("B05 quiescent clear resets statistics", () =>
         {
             using var card = Card(); Finish(Probe(card), 0); card.ClearMonitor();
-            Assert(card.Address == "" && Field<int>(card, "_attempts") == 0 &&
-                Field<List<long?>>(card, "_history").Count == 0, "Clear retained state");
+            Assert(card.Address == "" && Session(card).Statistics.Attempts == 0 &&
+                Field<IReadOnlyList<long?>>(card, "_history").Count == 0, "Clear retained state");
         }),
         ("B06 disposed monitor ignores completion", () =>
         {
             using var card = Card(); var task = Probe(card); card.Dispose(); Finish(task, 0);
-            Assert(Field<int>(card, "_attempts") == 0, "Disposed card counted a result");
+            Assert(Session(card).Statistics.Attempts == 0, "Disposed card counted a result");
         }),
         ("B07 docked host export/import roundtrip", () =>
         {
@@ -223,12 +232,12 @@ internal static class Checks
             Field<TextBox>(card, "_address").Text = "::1";
             Call(card, "StartOrPing");
             // Prevent real timer ticks from influencing this controlled completion.
-            Field<System.Windows.Forms.Timer>(card, "_pingTimer").Stop();
+            // ControlledScheduler advances only when explicitly fired.
         }
         Finish(pending, 0);
         string status = Field<string>(card, "_status");
-        int attempts = Field<int>(card, "_attempts");
-        var history = Field<List<long?>>(card, "_history");
+        long attempts = Session(card).Statistics.Attempts;
+        var history = Field<IReadOnlyList<long?>>(card, "_history");
         Assert(attempts == 0 && history.Count == 0 && status != "Online",
             $"After {action}: target='{card.Address}', status={status}, attempts={attempts}, history=[{string.Join(',', history)}]");
     }
