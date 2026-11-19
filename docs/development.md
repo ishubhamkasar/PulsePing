@@ -1,6 +1,6 @@
 # Development and validation
 
-WS02 retains application version **1.0.4**. Run from the repository root on
+WS03 retains application version **1.0.4**. Run from the repository root on
 Windows x64 with PowerShell 7 and the .NET Windows Desktop SDK components.
 The headless tests still instantiate WinForms controls and require Windows;
 they are not cross-platform tests or visual smoke tests.
@@ -55,7 +55,7 @@ dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj
 
 The original updater test source is unchanged: seven PASS output groups cover
 ten explicit scenario checks (several checks are bundled in the final group).
-The regression suite reports **39 tests** (13 baseline, D01–D03 and 23 lifecycle
+The regression suite reports **61 tests** (13 baseline, D01–D05, 23 lifecycle and 20 ownership
 checks), pass/fail totals and zero skipped tests.
 Use `dotnet run`, not `dotnet test`: these are dependency-light console runners,
 not test-adapter projects. Neither suite participates in production packaging.
@@ -70,7 +70,7 @@ pwsh ./scripts/Test-Baseline.ps1 -KnownDefects
 dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj -- --known-defects
 ```
 
-On WS02, **3 tests pass and 5 fail**, and the runner exits **1**. D01–D03 also
+On WS03, **5 tests pass and 3 fail**, and the runner exits **1**. D01–D05 also
 run in the default suite; all eight remain available here for comparison with
 WS01, where all eight failed. Each assertion specifies repaired behavior and prints actual
 evidence. Failures are not skipped, swallowed, or reported as successful tests.
@@ -133,5 +133,8 @@ git diff -- src .github/workflows
 git status --short
 ```
 
-The executable must remain version **1.0.4.0**, x64 and unsigned for WS02.
+The executable must remain version **1.0.4.0**, x64 and unsigned for WS03.
 Build outputs, logs, caches, downloaded SDKs and workstation paths stay untracked.
+
+WS03 ownership contracts, current counts and the desktop validation blocker are
+recorded in [WS03 ownership](ws03-ownership.md).

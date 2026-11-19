@@ -282,7 +282,10 @@ internal sealed class MainForm : Form
 
     private readonly CanvasPanel _toolbar = new() { Dock = DockStyle.Top, Height = 52 };
     private readonly CanvasPanel _board = new() { Dock = DockStyle.Fill, AutoScroll = false };
-    private readonly List<MonitorCard> _cards = [];
+    private readonly HostRegistry _hosts = new();
+    // Layout projection only; ownership never depends on docking.
+    private List<MonitorCard> _cards => _hosts.All.Where(h => h.Window is null).Select(h => h.Card).ToList();
+    private bool _hostsClosed;
     private readonly PillButton _addButton = new();
     private readonly PillButton _menuButton = new();
     private readonly CancellationTokenSource _lifetimeCancellation = new();
@@ -347,18 +350,21 @@ internal sealed class MainForm : Form
     }
 
     private void ApplyTitleBarTheme()
+        => ApplyTitleBarTheme(this);
+
+    private void ApplyTitleBarTheme(Form window)
     {
-        if (!IsHandleCreated) return;
+        if (!window.IsHandleCreated) return;
         bool dark = ReferenceEquals(_theme, Themes.Dark);
         int enabled = dark ? 1 : 0;
         int captionColor = ColorTranslator.ToWin32(dark ? _theme.Toolbar : Color.White);
         int captionTextColor = ColorTranslator.ToWin32(dark ? _theme.Foreground : Color.FromArgb(12, 25, 43));
         try
         {
-            if (DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int)) != 0)
-                DwmSetWindowAttribute(Handle, 19, ref enabled, sizeof(int));
-            DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
-            DwmSetWindowAttribute(Handle, 36, ref captionTextColor, sizeof(int));
+            if (DwmSetWindowAttribute(window.Handle, 20, ref enabled, sizeof(int)) != 0)
+                DwmSetWindowAttribute(window.Handle, 19, ref enabled, sizeof(int));
+            DwmSetWindowAttribute(window.Handle, 35, ref captionColor, sizeof(int));
+            DwmSetWindowAttribute(window.Handle, 36, ref captionTextColor, sizeof(int));
         }
         catch { }
     }
@@ -377,18 +383,23 @@ internal sealed class MainForm : Form
     private void AddCard(bool focus, HostDefinition? definition = null)
     {
         var card = new MonitorCard(_theme);
-        // Detached cards are no longer in _cards, but still share app lifetime.
-        FormClosedEventHandler stopOnShutdown = (_, _) => card.Dispose();
-        FormClosed += stopOnShutdown;
-        card.Disposed += (_, _) => FormClosed -= stopOnShutdown;
-        card.RemoveRequested += RemoveCard;
-        card.PopOutRequested += PopOutCard;
+        RegisterCard(card);
         if (definition is not null) card.LoadDefinition(definition);
-        _cards.Add(card);
-        _board.Controls.Add(card);
         ResizeWindowForCards();
         LayoutCards();
         if (focus) card.FocusAddress();
+    }
+
+    internal void RegisterCard(MonitorCard card)
+    {
+        _hosts.VerifyAccess();
+        if (_hostsClosed) throw new ObjectDisposedException(nameof(MainForm));
+        _hosts.Add(card);
+        card.RemoveRequested += RemoveCard;
+        card.PopOutRequested += PopOutCard;
+        card.Disposed += CardDisposed;
+        card.SetTheme(_theme);
+        _board.Controls.Add(card);
     }
 
     private void ResizeWindowForCards()
@@ -425,23 +436,22 @@ internal sealed class MainForm : Form
 
     private void RemoveCard(MonitorCard card)
     {
-        if (_cards.Count <= 2)
+        if (_hosts.Find(card) is null) return;
+        if (_hosts.All.Length <= 2)
         {
             card.ClearMonitor();
             return;
         }
-        _cards.Remove(card);
-        _board.Controls.Remove(card);
-        card.Dispose();
+        RemoveOwnedCard(card);
         ResizeWindowForCards();
         LayoutCards();
     }
 
     private void PopOutCard(MonitorCard card)
     {
-        int originalIndex = _cards.IndexOf(card);
-        if (originalIndex < 0) return;
-        var popup = new Form
+        var host = _hosts.Find(card);
+        if (host is null || host.Window is not null || _hostsClosed) return;
+        var popup = new DetachedMonitorWindow
         {
             Text = string.IsNullOrWhiteSpace(card.Address) ? "PulsePing — Monitor" : $"PulsePing — {card.Address}",
             StartPosition = FormStartPosition.CenterScreen,
@@ -452,23 +462,14 @@ internal sealed class MainForm : Form
             Icon = Icon,
             ShowInTaskbar = true
         };
-        _cards.Remove(card);
+        host.Window = popup;
         _board.Controls.Remove(card);
         card.Parent = popup;
         card.Dock = DockStyle.Fill;
         card.Margin = new Padding(12);
         card.SetDetached(true);
-        popup.FormClosing += (_, _) =>
-        {
-            popup.TopMost = false;
-            card.SetDetached(false);
-            card.Dock = DockStyle.None;
-            popup.Controls.Remove(card);
-            _board.Controls.Add(card);
-            if (!_cards.Contains(card)) _cards.Insert(Math.Min(originalIndex, _cards.Count), card);
-            ResizeWindowForCards();
-            LayoutCards();
-        };
+        popup.ReturnToDashboard = () => ReattachCard(card);
+        popup.RefreshTitleBar = () => ApplyTitleBarTheme(popup);
         popup.Controls.Add(card);
         popup.Show();
         popup.Activate();
@@ -476,22 +477,76 @@ internal sealed class MainForm : Form
         LayoutCards();
     }
 
+    private void ReattachCard(MonitorCard card)
+    {
+        var host = _hosts.Find(card);
+        if (host?.Window is not { } popup) return;
+        popup.ReturnToDashboard = null;
+        popup.RefreshTitleBar = null;
+        host.Window = null;
+        popup.TopMost = false;
+        popup.Controls.Remove(card);
+        card.Dock = DockStyle.None;
+        card.SetDetached(false);
+        card.SetTheme(_theme);
+        _board.Controls.Add(card);
+        ResizeWindowForCards();
+        LayoutCards();
+    }
+
+    private void CardDisposed(object? sender, EventArgs e)
+    {
+        if (sender is MonitorCard card) RemoveOwnedCard(card);
+    }
+
+    private void RemoveOwnedCard(MonitorCard card)
+    {
+        var host = _hosts.Find(card);
+        if (host is null) return;
+        _hosts.Remove(host);
+        card.RemoveRequested -= RemoveCard;
+        card.PopOutRequested -= PopOutCard;
+        card.Disposed -= CardDisposed;
+        if (host.Window is { } popup)
+        {
+            host.Window = null;
+            popup.ReturnToDashboard = null;
+            popup.RefreshTitleBar = null;
+            popup.Controls.Remove(card);
+            popup.Dispose();
+        }
+        _board.Controls.Remove(card);
+        card.Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_hostsClosed)
+        {
+            _hosts.VerifyAccess();
+            _hostsClosed = true;
+            foreach (var host in _hosts.All) RemoveOwnedCard(host.Card);
+        }
+        base.Dispose(disposing);
+    }
+
     private void LayoutCards()
     {
-        if (_board.ClientSize.Width < 20 || _cards.Count == 0) return;
+        var cards = _cards;
+        if (_board.ClientSize.Width < 20 || cards.Count == 0) return;
         const int gap = 12;
         int visibleWidth = _board.ClientSize.Width;
         int supportedColumns = Math.Max(1, (visibleWidth - gap) / (300 + gap));
-        int columns = Math.Min(Math.Min(_layoutColumns, _cards.Count), supportedColumns);
-        int rows = (int)Math.Ceiling(_cards.Count / (double)columns);
+        int columns = Math.Min(Math.Min(_layoutColumns, cards.Count), supportedColumns);
+        int rows = (int)Math.Ceiling(cards.Count / (double)columns);
         int width = Math.Max(300, (visibleWidth - gap * (columns + 1)) / columns);
         int availableHeight = _board.ClientSize.Height - gap * (rows + 1);
         int height = Math.Max(260, availableHeight / Math.Max(1, rows));
-        for (int i = 0; i < _cards.Count; i++)
+        for (int i = 0; i < cards.Count; i++)
         {
             int row = i / columns;
             int column = i % columns;
-            _cards[i].SetBounds(gap + column * (width + gap), gap + row * (height + gap), width, height);
+            cards[i].SetBounds(gap + column * (width + gap), gap + row * (height + gap), width, height);
         }
     }
 
@@ -581,7 +636,7 @@ internal sealed class MainForm : Form
             FileName = "pulseping-hosts.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var definitions = _cards.Select(card => card.GetDefinition()).
+        var definitions = _hosts.All.Select(host => host.Card.GetDefinition()).
             Where(item => !string.IsNullOrWhiteSpace(item.Address)).ToArray();
         File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(definitions,
             new JsonSerializerOptions { WriteIndented = true }));
@@ -599,8 +654,7 @@ internal sealed class MainForm : Form
         {
             var definitions = JsonSerializer.Deserialize<HostDefinition[]>(File.ReadAllText(dialog.FileName)) ?? [];
             if (definitions.Length == 0) throw new InvalidDataException("The file contains no hosts.");
-            foreach (var card in _cards) card.Dispose();
-            _cards.Clear();
+            foreach (var host in _hosts.All) RemoveOwnedCard(host.Card);
             _board.Controls.Clear();
             foreach (var definition in definitions.Take(64)) AddCard(false, definition);
             while (_cards.Count < 2) AddCard(false);
@@ -615,6 +669,7 @@ internal sealed class MainForm : Form
 
     private void ApplyTheme(AppTheme theme)
     {
+        _hosts.VerifyAccess();
         _theme = theme;
         ApplyTitleBarTheme();
         BackColor = theme.Background;
@@ -622,7 +677,16 @@ internal sealed class MainForm : Form
         _board.BackColor = theme.Background;
         ConfigureButton(_addButton, "+", "Add Host", false);
         ConfigureButton(_menuButton, "", "•••", false);
-        foreach (var card in _cards) card.SetTheme(theme);
+        foreach (var host in _hosts.All)
+        {
+            host.Card.SetTheme(theme);
+            if (host.Window is { } popup)
+            {
+                popup.BackColor = theme.Background;
+                ApplyTitleBarTheme(popup);
+                popup.Invalidate(true);
+            }
+        }
         _toolbar.Invalidate();
         _board.Invalidate(true);
     }

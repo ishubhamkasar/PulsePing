@@ -75,10 +75,10 @@ internal static partial class Checks
         SynchronizationContext.SetSynchronizationContext(Ui);
         root = Path.Combine(Path.GetTempPath(), "PulsePing-regressions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        (string Name, Action Body)[] cases = defects ? Defects() : [.. Baseline(), .. Defects().Take(3), .. Lifecycle()];
+        (string Name, Action Body)[] cases = defects ? Defects() : [.. Baseline(), .. Defects().Take(5), .. Lifecycle(), .. Ownership()];
         Console.WriteLine(defects
             ? "KNOWN DEFECTS: assertions describe repaired behavior; failures remain failures (exit 1)."
-            : "BASELINE + WS02: characterization and repaired lifecycle regression checks.");
+            : "BASELINE + WS02 + WS03: characterization and repaired lifecycle regression checks.");
         int failed = 0;
         foreach (var test in cases)
         {
