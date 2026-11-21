@@ -16,7 +16,9 @@ PulsePing does not perform IP-range scanning, subnet discovery, address enumerat
 
 ## Update checks
 
-PulsePing checks the official GitHub Releases API in the background every time the application opens. It shows a popup only when a newer version is available; startup checks remain silent when the app is current or the service cannot be reached. Manual checks are also available through **Check for updates**.
+The standalone edition checks the official GitHub Releases API in the background every time the application opens. It shows a popup only when a newer version is available; startup checks remain silent when the app is current or the service cannot be reached. Manual checks are also available through **Check for updates**.
+
+The Microsoft Store edition disables PulsePing's GitHub update checks, executable downloads and self-replacement. Microsoft Store manages updates through Windows. Microsoft Store and Windows processing is governed by their own policies.
 
 An update request sends the installed PulsePing version as part of its HTTPS user-agent and exposes ordinary connection metadata, such as the public IP address, to GitHub. It never includes monitored hostnames, IP addresses, ping history, imported host lists, or other application content. After the user approves a download, PulsePing downloads the Windows executable from the official GitHub release and its asset-hosting service, showing progress inside the app. It verifies the release SHA-256 checksum before offering installation. Installation and restart require a separate user action.
 

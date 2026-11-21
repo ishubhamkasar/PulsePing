@@ -34,6 +34,13 @@ The unsigned standalone executable is written to `artifacts/PulsePing1.0.exe`. I
 
 GitHub Actions also builds the same unsigned artifact for every push and pull request. Official website releases will be code-signed only through the documented release process.
 
+## Microsoft Store development channel
+
+Store packaging preparation is documented in [docs/store-deployment.md](docs/store-deployment.md).
+This development candidate keeps version 1.0.4 and is not approved for public release.
+Store builds use Microsoft Store-managed updates and disable the GitHub updater.
+The features and update behavior described above otherwise refer to the standalone edition.
+
 ## Privacy and network behavior
 
 PulsePing has no telemetry, advertising, analytics, account system, or cloud backend. ICMP traffic is initiated only after the user enters a target and starts a monitor. Update checks use GitHub Releases on every launch and when requested manually; they never include monitored addresses or ping history. See [PRIVACY.md](PRIVACY.md) for details.

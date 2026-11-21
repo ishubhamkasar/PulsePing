@@ -19,6 +19,7 @@ internal static class UpdateInstaller
 
     public static void Start(DownloadedUpdate update)
     {
+        DistributionChannel.RequireStandaloneUpdates();
         string target = Environment.ProcessPath ?? throw new IOException("Cannot locate PulsePing.");
         string directory = Path.GetDirectoryName(update.Path)!;
         if (!Hash(update.Path).Equals(update.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -38,6 +39,7 @@ internal static class UpdateInstaller
 
     public static void Run()
     {
+        DistributionChannel.RequireStandaloneUpdates();
         string directory = Path.GetDirectoryName(Environment.ProcessPath!)!;
         string candidate = Path.Combine(directory, "update.exe");
         string? staged = null;

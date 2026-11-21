@@ -14,7 +14,11 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 1 && args[0] == "--apply-update") { UpdateInstaller.Run(); return; }
+        if (args.Length == 1 && args[0] == "--apply-update")
+        {
+            if (DistributionChannel.AllowsGitHubUpdates) UpdateInstaller.Run();
+            return;
+        }
         Application.Run(new MainForm());
     }
 }
@@ -559,8 +563,11 @@ internal sealed class MainForm : Form
         menu.Items.Add("Light theme", null, (_, _) => ApplyTheme(Themes.Light));
         menu.Items.Add("Dark theme", null, (_, _) => ApplyTheme(Themes.Dark));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Check for updates…", null, async (_, _) =>
-            await CheckForUpdatesAsync(showNoUpdateMessage: true));
+        if (DistributionChannel.AllowsGitHubUpdates)
+            menu.Items.Add("Check for updates…", null, async (_, _) =>
+                await CheckForUpdatesAsync(showNoUpdateMessage: true));
+        else
+            menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("About PulsePing", null, (_, _) =>
         {
@@ -572,6 +579,7 @@ internal sealed class MainForm : Form
 
     private async Task CheckForUpdatesAsync(bool showNoUpdateMessage)
     {
+        if (!DistributionChannel.AllowsGitHubUpdates) return;
         if (_updateCheckRunning)
         {
             if (showNoUpdateMessage)

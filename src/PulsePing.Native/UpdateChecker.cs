@@ -51,6 +51,7 @@ internal static class UpdateChecker
 
     public static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken)
     {
+        DistributionChannel.RequireStandaloneUpdates();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using var request = new HttpRequestMessage(HttpMethod.Get,
@@ -92,6 +93,7 @@ internal static class UpdateChecker
     internal static async Task<DownloadedUpdate> DownloadAsync(UpdateCheckResult release, IProgress<DownloadProgress> progress,
         CancellationToken token, HttpClient client, string root)
     {
+        DistributionChannel.RequireStandaloneUpdates();
         var asset = release.Asset ?? throw new InvalidDataException("This release has no unique Windows x64 executable. Please try again after the publisher finishes uploading it.");
         if (!IsOfficialUrl(asset.DownloadUrl, "download/") || asset.Size <= 0 || asset.Size > 512L * 1024 * 1024)
             throw new InvalidDataException("Invalid update download metadata.");

@@ -26,5 +26,14 @@
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
+    <!-- Store builds redirect intermediates; never compile a previous local build's generated files. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DistributionChannel)' == 'Store'">
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
+  <Target Name="ValidateDistributionChannel" BeforeTargets="PrepareForBuild"
+          Condition="'$(DistributionChannel)' != '' and '$(DistributionChannel)' != 'Store' and '$(DistributionChannel)' != 'Standalone'">
+    <Error Text="DistributionChannel must be Store or Standalone." />
+  </Target>
 </Project>
