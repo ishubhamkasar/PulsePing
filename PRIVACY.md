@@ -1,12 +1,12 @@
 # Privacy Policy
 
-Effective date: September 6, 2026
+Effective date: November 21, 2026
 
 PulsePing is a local Windows network-monitoring application created and developed by Shubham Kasar.
 
 ## Data collection
 
-PulsePing contains no telemetry, analytics, advertising, user accounts, or cloud storage. Update checks expose ordinary connection metadata to GitHub as described below.
+PulsePing contains no telemetry, analytics, advertising, user accounts, or cloud storage. Standalone-edition update checks expose ordinary connection metadata to GitHub as described below.
 
 ## Network communication
 
@@ -16,13 +16,15 @@ PulsePing does not perform IP-range scanning, subnet discovery, address enumerat
 
 ## Update checks
 
-PulsePing checks the official GitHub Releases API in the background every time the application opens. It shows a popup only when a newer version is available; startup checks remain silent when the app is current or the service cannot be reached. Manual checks are also available through **Check for updates**.
+The standalone edition checks the official GitHub Releases API in the background every time the application opens. It shows a popup only when a newer version is available; startup checks remain silent when the app is current or the service cannot be reached. Manual checks are also available through **Check for updates**.
 
-An update request sends the installed PulsePing version as part of its HTTPS user-agent and exposes ordinary connection metadata, such as the public IP address, to GitHub. It never includes monitored hostnames, IP addresses, ping history, imported host lists, or other application content. After the user approves a download, PulsePing downloads the Windows executable from the official GitHub release and its asset-hosting service, showing progress inside the app. It verifies the release SHA-256 checksum before offering installation. Installation and restart require a separate user action.
+The Microsoft Store edition disables PulsePing's GitHub update checks, executable downloads and self-replacement. Microsoft Store manages updates through Windows. Microsoft Store and Windows processing is governed by their own policies.
+
+In the standalone edition, an update request sends the installed PulsePing version as part of its HTTPS user-agent and exposes ordinary connection metadata, such as the public IP address, to GitHub. It never includes monitored hostnames, IP addresses, ping history, imported host lists, or other application content. After the user approves a download, PulsePing downloads the Windows executable from the official GitHub release and its asset-hosting service, showing progress inside the app. It verifies the release SHA-256 checksum before offering installation. Installation and restart require a separate user action.
 
 ## Local data
 
-Update checks do not store preferences or check history. Approved downloads and temporary installation files are stored under the user's local application-data folder in PulsePing/Updates. Cancelled or failed downloads are discarded. Installation uses a temporary backup of the existing executable and removes it after successfully launching the replacement; the temporary helper may remain in the update folder. Any files the user chooses to import or export also remain on the user's computer. PulsePing does not upload them.
+Standalone update checks do not store preferences or check history. Approved standalone downloads and temporary installation files are stored under the user's local application-data folder in PulsePing/Updates. Cancelled or failed downloads are discarded. Installation uses a temporary backup of the existing executable and removes it after successfully launching the replacement; the temporary helper may remain in the update folder. In both editions, files selected for import or export remain at the location chosen by the user. PulsePing does not upload them; a separately configured sync service may sync that location.
 
 ## Operating-system behavior
 
