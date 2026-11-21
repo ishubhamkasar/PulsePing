@@ -38,15 +38,19 @@ same-version update; select a higher release version only through release approv
 
 Do not alter old release assets. Validate real old-to-bridge-to-current updates,
 checksum failure, cancellation, restart failure, shortcuts and data preservation
-before publication. Current fixtures test selection and identity checks, not an
-installed upgrade. The existing restart-health limitation remains: the installer
-deletes its backup after Process.Start succeeds, without proving healthy startup.
-Immediate launch exceptions roll back; later startup crashes do not. Retain a
-manual recovery copy and resolve the WS05 release gate before standalone release.
+before publication. The updated installer waits up to 30 seconds for a transaction-
+specific readiness acknowledgement from the exact child PID over a current-user-
+only named pipe. The app signals from its UI thread three seconds after Shown.
+Failed startup stops that child before hash-checked recovery. Repeated recovery
+is idempotent; changed targets and locked backups are preserved. The recovery
+suite includes real child processes and a published WinForms replacement test.
+This proves startup readiness, not immunity to later runtime failures. Older
+published PulsePing helpers cannot be retroactively repaired: the first old-to-
+bridge hop still needs controlled validation before a standalone public release.
 
 Store builds disable all GitHub updater entry points and self-replacement.
 Store updates must be validated using packages signed by an approved identity.
-No machine trust or security changes are part of this rebrand.
+Subsequent local release validation was explicitly authorized by the owner, including a temporary development certificate in Local Machine Trusted People. See the current release-validation report for cleanup and test status.
 
 ## Repository and future editions
 

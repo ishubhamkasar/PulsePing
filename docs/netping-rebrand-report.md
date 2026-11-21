@@ -1,5 +1,9 @@
 # NetPing rebrand validation — 2026-11-21
 
+For subsequent repairs, native installation/DPI checks and current certification
+status, see [release validation](netping-release-validation.md). The matrix below
+is the historical rebranding checkpoint, not the latest release status.
+
 NetPing was previously known as PulsePing. This is an isolated development
 candidate, not a certified release. Version remains 1.0.5 / MSIX 1.0.5.0.
 Branch: `codex/netping-rebrand`; baseline: `cc7710f`. The local checkpoint containing

@@ -45,6 +45,7 @@ internal static class UpdateInstaller
         string directory = Path.GetDirectoryName(Environment.ProcessPath!)!;
         string candidate = Path.Combine(directory, "update.exe");
         string? staged = null;
+        string? backup = null;
         try
         {
             var request = JsonSerializer.Deserialize<InstallRequest>(File.ReadAllText(Path.Combine(directory, "install.json")))
@@ -61,7 +62,7 @@ internal static class UpdateInstaller
                     throw new IOException("NetPing is still running. Close it and try installing again.");
             }
             catch (ArgumentException) { /* Parent already exited. */ }
-            string backup = target + ".previous-" + Guid.NewGuid().ToString("N");
+            backup = target + ".previous-" + Guid.NewGuid().ToString("N");
             staged = target + ".update-" + Guid.NewGuid().ToString("N");
             File.Copy(candidate, staged, false);
             var identity = FileVersionInfo.GetVersionInfo(staged);
@@ -75,24 +76,17 @@ internal static class UpdateInstaller
                 !Hash(target).Equals(request.OriginalHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("An application file changed during installation. The existing app was preserved.");
             // Stage on the destination volume, then replace atomically and retain a rollback copy.
-            File.Replace(staged, target, backup);
-            staged = null;
-            try
-            {
-                if (Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(target)! }) is null)
-                    throw new IOException("The updated app could not be started.");
-            }
-            catch
-            {
-                File.Replace(backup, target, null);
-                throw;
-            }
-            try { File.Delete(backup); File.Delete(candidate); File.Delete(Path.Combine(directory, "install.json")); } catch { }
+            UpdateTransaction.Execute(
+                () => { File.Replace(staged, target, backup); staged = null; },
+                () => new UpdateReadiness(target),
+                () => UpdateTransaction.Restore(target, backup, request.OriginalHash, request.UpdateHash, Hash),
+                () => { File.Delete(backup); File.Delete(candidate); File.Delete(Path.Combine(directory, "install.json")); },
+                TimeSpan.FromSeconds(30));
         }
         catch (Exception ex)
         {
             MessageBox.Show("NetPing could not finish the update.\n\n" + ex.Message +
-                "\n\nYour application has not been removed. Reopen it and try again.",
+                (backup is not null && File.Exists(backup) ? "\n\nOriginal backup retained at:\n" + backup : "\n\nReopen the application and try again."),
                 "NetPing update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { if (staged is not null) { try { File.Delete(staged); } catch { } } }

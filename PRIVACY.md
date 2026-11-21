@@ -24,7 +24,7 @@ In the standalone edition, an update request sends the installed NetPing version
 
 ## Local data
 
-Standalone update checks do not store preferences or check history. Approved standalone downloads and temporary installation files are stored under the user's local application-data folder in PulsePing/Updates. Cancelled or failed downloads are discarded. Installation uses a temporary backup of the existing executable and removes it after successfully launching the replacement; the temporary helper may remain in the update folder. In both editions, files selected for import or export remain at the location chosen by the user. NetPing does not upload them; a separately configured sync service may sync that location.
+Standalone update checks do not store preferences or check history. Approved standalone downloads and temporary installation files are stored under the user's local application-data folder in PulsePing/Updates. Cancelled or failed downloads are discarded. Installation uses a temporary backup of the existing executable and removes it only after the replacement confirms its main window is ready. If startup fails, it attempts to restore the original; if recovery cannot finish, the backup is retained and its location is shown. The readiness acknowledgement stays on the same computer; the temporary helper may remain in the update folder. In both editions, files selected for import or export remain at the location chosen by the user. NetPing does not upload them; a separately configured sync service may sync that location.
 
 ## Operating-system behavior
 

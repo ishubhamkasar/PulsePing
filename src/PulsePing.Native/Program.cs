@@ -19,7 +19,19 @@ internal static class Program
             if (DistributionChannel.AllowsGitHubUpdates) UpdateInstaller.Run();
             return;
         }
-        Application.Run(new MainForm());
+        using var form = new MainForm();
+        using var readiness = new System.Windows.Forms.Timer { Interval = 3000 };
+        if (DistributionChannel.AllowsGitHubUpdates && args.Length == 3 && args[0] == "--update-ready")
+        {
+            // A UI-thread tick after Shown proves the message loop is responsive.
+            form.Shown += (_, _) => readiness.Start();
+            readiness.Tick += async (_, _) =>
+            {
+                readiness.Stop();
+                await UpdateReadiness.SignalAsync(args[1], args[2]);
+            };
+        }
+        Application.Run(form);
     }
 }
 
@@ -212,17 +224,18 @@ internal sealed class CardActionButton : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(BackColor);
+        e.Graphics.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (_hovered || IsActive)
         {
-            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), 8);
+            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, (Width * 96f / DeviceDpi) - 2, (Height * 96f / DeviceDpi) - 2), 8);
             using var hoverBrush = new SolidBrush(IsActive
                 ? DrawingTools.Mix(BackColor, ActiveColor, .14f)
                 : HoverColor);
             e.Graphics.FillPath(hoverBrush, hoverPath);
         }
 
-        float cx = Width / 2f, cy = Height / 2f;
+        float cx = (Width * 96f / DeviceDpi) / 2f, cy = (Height * 96f / DeviceDpi) / 2f;
         using var pen = new Pen(IsActive ? ActiveColor : IconColor, 1.65f)
         { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         if (Kind == CardActionKind.Close)
@@ -291,6 +304,8 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "NetPing";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1180, 600);
@@ -320,7 +335,7 @@ internal sealed class MainForm : Form
         _board.Resize += (_, _) => LayoutCards();
         Resize += (_, _) =>
         {
-            _menuButton.Left = _toolbar.ClientSize.Width - _menuButton.Width - 10;
+            _menuButton.Left = _toolbar.ClientSize.Width - _menuButton.Width - Dpi(10);
             LayoutCards();
         };
 
@@ -329,6 +344,8 @@ internal sealed class MainForm : Form
         AddCard(false);
         Shown += async (_, _) =>
         {
+            LayoutToolbar();
+            ResizeWindowForCards();
             LayoutCards();
             await CheckForUpdatesAsync(showNoUpdateMessage: false);
         };
@@ -337,6 +354,23 @@ internal sealed class MainForm : Form
             _lifetimeCancellation.Cancel();
             _lifetimeCancellation.Dispose();
         };
+    }
+
+    private int Dpi(int logical) => (int)Math.Round(logical * DeviceDpi / 96d);
+
+    private void LayoutToolbar()
+    {
+        _toolbar.Height = Dpi(52);
+        _addButton.SetBounds(Dpi(14), Dpi(8), Dpi(122), Dpi(36));
+        _menuButton.SetBounds(_toolbar.ClientSize.Width - Dpi(50), Dpi(8), Dpi(40), Dpi(36));
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        LayoutToolbar();
+        ResizeWindowForCards();
+        LayoutCards();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -401,9 +435,9 @@ internal sealed class MainForm : Form
     private void ResizeWindowForCards()
     {
         if (_cards.Count == 0) return;
-        const int gap = 12;
-        const int minimumCardWidth = 320;
-        const int minimumCardHeight = 260;
+        int gap = Dpi(12);
+        int minimumCardWidth = Dpi(320);
+        int minimumCardHeight = Dpi(260);
 
         Rectangle workArea = Screen.FromControl(this).WorkingArea;
         int chromeWidth = Math.Max(0, Width - ClientSize.Width);
@@ -415,13 +449,13 @@ internal sealed class MainForm : Form
 
         _layoutColumns = Math.Max(2, (int)Math.Ceiling(_cards.Count / (double)maximumRows));
         int rows = (int)Math.Ceiling(_cards.Count / (double)_layoutColumns);
-        int desiredClientWidth = gap + _layoutColumns * (minimumCardWidth + gap);
+        int desiredClientWidth = gap + _layoutColumns * (minimumCardWidth + gap) + SystemInformation.VerticalScrollBarWidth;
         int desiredClientHeight = _toolbar.Height + gap + rows * (minimumCardHeight + gap);
 
         if (WindowState != FormWindowState.Normal) return;
         ClientSize = new Size(
-            Math.Min(maxClientWidth, Math.Max(1180, desiredClientWidth)),
-            Math.Min(maxClientHeight, Math.Max(600, desiredClientHeight)));
+            Math.Min(maxClientWidth, Math.Max(Dpi(1180), desiredClientWidth)),
+            Math.Min(maxClientHeight, Math.Max(Dpi(600), desiredClientHeight)));
 
         int right = Left + Width;
         int bottom = Top + Height;
@@ -451,6 +485,8 @@ internal sealed class MainForm : Form
         {
             Text = string.IsNullOrWhiteSpace(card.Address) ? "NetPing — Monitor" : $"NetPing — {card.Address}",
             StartPosition = FormStartPosition.CenterScreen,
+            AutoScaleDimensions = new SizeF(96, 96),
+            AutoScaleMode = AutoScaleMode.Dpi,
             ClientSize = new Size(520, 500),
             MinimumSize = new Size(380, 300),
             BackColor = _theme.Background,
@@ -536,15 +572,15 @@ internal sealed class MainForm : Form
         var cards = _cards;
         if (cards.Count == 0) { _board.AutoScrollMinSize = Size.Empty; return; }
         if (_board.ClientSize.Width < 20) return;
-        const int gap = 12;
+        int gap = Dpi(12);
         // Reserve scrollbar width consistently so its appearance cannot oscillate columns.
         int visibleWidth = _board.ClientSize.Width - (_board.VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth);
-        int supportedColumns = Math.Max(1, (visibleWidth - gap) / (300 + gap));
+        int supportedColumns = Math.Max(1, (visibleWidth - gap) / (Dpi(320) + gap));
         int columns = Math.Min(Math.Min(_layoutColumns, cards.Count), supportedColumns);
         int rows = (int)Math.Ceiling(cards.Count / (double)columns);
-        int width = Math.Max(300, (visibleWidth - gap * (columns + 1)) / columns);
+        int width = Math.Max(Dpi(320), (visibleWidth - gap * (columns + 1)) / columns);
         int availableHeight = _board.ClientSize.Height - gap * (rows + 1);
-        int height = Math.Max(260, availableHeight / Math.Max(1, rows));
+        int height = Math.Max(Dpi(260), availableHeight / Math.Max(1, rows));
         _board.AutoScrollMinSize = new Size(0, gap + rows * (height + gap));
         Point scroll = _board.AutoScrollPosition;
         for (int i = 0; i < cards.Count; i++)
@@ -954,6 +990,7 @@ internal sealed class HostSettingsDialog : Form
 
     public HostSettingsDialog(AppTheme theme, int interval, int timeout, bool paused)
     {
+        SuspendLayout();
         Text = "Monitor settings";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1021,6 +1058,9 @@ internal sealed class HostSettingsDialog : Form
         Controls.Add(save);
         AcceptButton = save;
         CancelButton = cancel;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
     }
 
     private void AddField(string label, string suffix, NumericUpDown field, int y, AppTheme theme)
@@ -1045,6 +1085,22 @@ internal sealed class HostSettingsDialog : Form
 
 internal sealed class MonitorCard : Control
 {
+    // Owner drawing uses 96-DPI coordinates; child HWNDs use physical pixels.
+    private int LogicalWidth => (int)Math.Round(Width * 96d / DeviceDpi);
+    private int LogicalHeight => (int)Math.Round(Height * 96d / DeviceDpi);
+    private int Dpi(int logical) => (int)Math.Round(logical * DeviceDpi / 96d);
+    private static Font PaintRoyal(float size, FontStyle style = FontStyle.Regular) =>
+        new("Segoe UI Variable Display", size * 96f / 72f, style, GraphicsUnit.Pixel);
+    private static Font PaintInterface(float size, FontStyle style = FontStyle.Regular) =>
+        new("Segoe UI Variable Text", size * 96f / 72f, style, GraphicsUnit.Pixel);
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        PositionChildren();
+        Invalidate();
+    }
+
     private readonly TextBox _address = new();
     private readonly PillButton _pingButton = new();
     private readonly PillButton _pauseButton = new() { Visible = false };
@@ -1280,7 +1336,7 @@ internal sealed class MonitorCard : Control
         string label = $"{_pauseButton.Glyph}  {_pauseButton.Text}";
         Size measured = TextRenderer.MeasureText(label, _pauseButton.Font,
             new Size(int.MaxValue, 34), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        return Math.Clamp(measured.Width + 24, 86, 124);
+        return Math.Clamp((int)Math.Ceiling(measured.Width * 96d / DeviceDpi) + 24, 86, 124);
     }
 
     private bool AddressIsAccepted =>
@@ -1309,20 +1365,23 @@ internal sealed class MonitorCard : Control
 
     private void PositionChildren()
     {
-        int bottom = Height - 48;
+        int bottom = LogicalHeight - 48;
         int pauseWidth = Math.Max(1, (int)Math.Round(_pauseButtonWidth));
-        _pingButton.SetBounds(Math.Max(110, Width - 102), bottom, 86, 34);
-        _pauseButton.SetBounds(Math.Max(18, Width - 108 - pauseWidth), bottom, pauseWidth, 34);
+        SetLogicalBounds(_pingButton, Math.Max(110, LogicalWidth - 102), bottom, 86, 34);
+        SetLogicalBounds(_pauseButton, Math.Max(18, LogicalWidth - 108 - pauseWidth), bottom, pauseWidth, 34);
         int addressReserve = _pauseButton.Visible ? 146 + pauseWidth : 140;
-        int addressWidth = Math.Max(70, Width - addressReserve);
+        int addressWidth = Math.Max(70, LogicalWidth - addressReserve);
         if (AddressIsAccepted && addressWidth >= 150)
-            _address.SetBounds(48, bottom + 3, addressWidth - 52, 25);
+            SetLogicalBounds(_address, 48, bottom + 3, addressWidth - 52, 25);
         else
-            _address.SetBounds(22, bottom + 3, addressWidth, 25);
-        _removeButton.SetBounds(Width - 49, 11, 32, 32);
-        _popButton.SetBounds(Width - 85, 11, 32, 32);
-        _settingsButton.SetBounds(Width - 121, 11, 32, 32);
+            SetLogicalBounds(_address, 22, bottom + 3, addressWidth, 25);
+        SetLogicalBounds(_removeButton, LogicalWidth - 49, 11, 32, 32);
+        SetLogicalBounds(_popButton, LogicalWidth - 85, 11, 32, 32);
+        SetLogicalBounds(_settingsButton, LogicalWidth - 121, 11, 32, 32);
     }
+
+    private void SetLogicalBounds(Control control, int x, int y, int width, int height)
+        => control.SetBounds(Dpi(x), Dpi(y), Dpi(width), Dpi(height));
 
     private void StartOrPing()
     {
@@ -1350,13 +1409,14 @@ internal sealed class MonitorCard : Control
     {
         base.OnPaint(e);
         var g = e.Graphics;
+        g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         bool online = _status == "Online";
         bool offline = _status == "Offline";
         Color cardColor = online ? _theme.OnlineCard : offline ? _theme.OfflineCard : _theme.Card;
         Color borderColor = online ? _theme.Online : offline ? _theme.Offline : _theme.Border;
-        using (var path = DrawingTools.Rounded(new RectangleF(2, 2, Width - 5, Height - 5), 18))
+        using (var path = DrawingTools.Rounded(new RectangleF(2, 2, LogicalWidth - 5, LogicalHeight - 5), 18))
         using (var fill = new SolidBrush(cardColor))
         using (var border = new Pen(borderColor, 1.2f))
         {
@@ -1364,7 +1424,7 @@ internal sealed class MonitorCard : Control
             g.DrawPath(border, path);
         }
         using (var separator = new Pen(_theme.Separator))
-            g.DrawLine(separator, 18, Height - 58, Width - 18, Height - 58);
+            g.DrawLine(separator, 18, LogicalHeight - 58, LogicalWidth - 18, LogicalHeight - 58);
         int inputReserve = _pauseButton.Visible
             ? 139 + Math.Max(1, (int)Math.Round(_pauseButtonWidth))
             : 133;
@@ -1374,7 +1434,7 @@ internal sealed class MonitorCard : Control
                 ? DrawingTools.Mix(_theme.Input, _theme.Offline, .06f)
                 : _theme.Input;
         using (var inputPath = DrawingTools.Rounded(
-            new RectangleF(17, Height - 52, Math.Max(60, Width - inputReserve), 40), 6))
+            new RectangleF(17, LogicalHeight - 52, Math.Max(60, LogicalWidth - inputReserve), 40), 6))
         using (var inputFill = new SolidBrush(inputColor))
         {
             g.FillPath(inputFill, inputPath);
@@ -1390,7 +1450,7 @@ internal sealed class MonitorCard : Control
         {
             Color acceptedColor = online ? _theme.Online : offline ? _theme.Offline : _theme.Accent;
             float iconX = 34;
-            float iconY = Height - 32;
+            float iconY = LogicalHeight - 32;
             using var badgeFill = new SolidBrush(Color.FromArgb(22, acceptedColor));
             using var badgeBorder = new Pen(Color.FromArgb(150, acceptedColor), 1f);
             using var check = new Pen(acceptedColor, 1.65f)
@@ -1411,10 +1471,10 @@ internal sealed class MonitorCard : Control
 
     private void DrawMonitor(Graphics g, Color cardColor)
     {
-        using var titleFont = Typography.Royal(16f, FontStyle.Bold);
-        using var statusFont = Typography.Interface(9.5f, FontStyle.Bold);
-        using var smallFont = Typography.Interface(7.5f);
-        using var valueFont = Typography.Interface(9.5f, FontStyle.Bold);
+        using var titleFont = PaintRoyal(16f, FontStyle.Bold);
+        using var statusFont = PaintInterface(9.5f, FontStyle.Bold);
+        using var smallFont = PaintInterface(7.5f);
+        using var valueFont = PaintInterface(9.5f, FontStyle.Bold);
         using var foreground = new SolidBrush(_theme.Foreground);
         using var muted = new SolidBrush(_theme.Muted);
         Color stateColor = _status == "Online" ? _theme.Online : _status == "Offline" ? _theme.Offline : _theme.Muted;
@@ -1424,12 +1484,12 @@ internal sealed class MonitorCard : Control
         string statusText = _status.ToUpperInvariant();
         SizeF statusSize = g.MeasureString(statusText, statusFont);
         float statusY = 48;
-        float statusX = Width - 20 - statusSize.Width;
+        float statusX = LogicalWidth - 20 - statusSize.Width;
         g.FillEllipse(state, statusX - 13, statusY + 5, 8, 8);
         g.DrawString(statusText, statusFont, state, statusX, statusY);
         float firstY = 82;
-        float statsLabelY = Height - 130;
-        float statsValueY = Height - 112;
+        float statsLabelY = LogicalHeight - 130;
+        float statsValueY = LogicalHeight - 112;
         DrawResponseStream(g, cardColor, firstY, statsLabelY - 6);
 
         string average = _session.Statistics.AverageLatency is double value ? $"{value:0} ms" : "—";
@@ -1438,7 +1498,7 @@ internal sealed class MonitorCard : Control
         string[] values = [average, loss, $"{_intervalSeconds}s"];
         for (int i = 0; i < 3; i++)
         {
-            float center = Width * (i + 1) / 4f;
+            float center = LogicalWidth * (i + 1) / 4f;
             DrawCentered(g, labels[i], smallFont, muted, center, statsLabelY);
             DrawCentered(g, values[i], valueFont, foreground, center, statsValueY);
         }
@@ -1448,7 +1508,7 @@ internal sealed class MonitorCard : Control
     private void DrawResponseStream(Graphics g, Color cardColor, float firstY, float bottomY)
     {
         if (_events.Count == 0) return;
-        float rowHeight = Height < 340 ? 26 : 30;
+        float rowHeight = LogicalHeight < 340 ? 26 : 30;
         int maxRows = Math.Max(1, (int)Math.Floor((bottomY - firstY) / rowHeight));
         var visible = _events.TakeLast(maxRows).Reverse().ToArray();
         long latencyScale = Math.Max(10,
@@ -1459,8 +1519,8 @@ internal sealed class MonitorCard : Control
         float eased = animation * animation * animation *
             (animation * (animation * 6 - 15) + 10);
         float pulse = MathF.Sin(animation * MathF.PI);
-        using var timeFont = Typography.Interface(8.5f);
-        using var valueFont = Typography.Interface(8.5f, FontStyle.Bold);
+        using var timeFont = PaintInterface(8.5f);
+        using var valueFont = PaintInterface(8.5f, FontStyle.Bold);
 
         for (int index = 0; index < visible.Length; index++)
         {
@@ -1472,7 +1532,7 @@ internal sealed class MonitorCard : Control
             if (newest && animation < 1) rowY -= 7 * (1 - eased);
             float slide = newest ? 8 * (1 - eased) : 0;
             float rowX = 22 + slide;
-            float rowWidth = Math.Max(120, Width - 44 - slide);
+            float rowWidth = Math.Max(120, LogicalWidth - 44 - slide);
             int opacity = newest ? (int)(38 + 217 * eased) : 220;
 
             using (var rowPath = DrawingTools.Rounded(
@@ -1560,7 +1620,7 @@ internal sealed class MonitorCard : Control
         if (_history.Count < 2) return;
         var data = _history.TakeLast(30).ToArray();
         long max = Math.Max(1, data.Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(1).Max());
-        float left = 24, right = Width - 24, top = Height - 87, bottom = Height - 68;
+        float left = 24, right = LogicalWidth - 24, top = LogicalHeight - 87, bottom = LogicalHeight - 68;
         var points = data.Select((value, i) => new PointF(
             left + i * (right - left) / Math.Max(1, data.Length - 1),
             value.HasValue ? bottom - value.Value / (float)max * (bottom - top) : bottom)).ToArray();
@@ -1578,10 +1638,10 @@ internal sealed class MonitorCard : Control
     private void DrawTopology(Graphics g)
     {
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        float centerX = Width / 2f;
-        float centerY = Math.Max(82, (Height - 62) / 2f);
-        float spanX = Math.Min(175, Math.Max(105, Width * .29f));
-        float spanY = Math.Min(90, Math.Max(52, (Height - 120) * .22f));
+        float centerX = LogicalWidth / 2f;
+        float centerY = Math.Max(82, (LogicalHeight - 62) / 2f);
+        float spanX = Math.Min(175, Math.Max(105, LogicalWidth * .29f));
+        float spanY = Math.Min(90, Math.Max(52, (LogicalHeight - 120) * .22f));
         PointF[] points =
         [
             new(centerX, centerY), new(centerX - spanX, centerY - spanY * .52f),

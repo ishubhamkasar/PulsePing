@@ -29,13 +29,13 @@ This policy defines how official NetPing binaries are built, reviewed, approved,
 
 ## Privacy and external communication
 
-NetPing has no telemetry, analytics, advertising, account system, silent update agent, or maintainer-controlled backend. It sends ICMP echo requests only to targets explicitly selected by the user after monitoring starts. The standalone edition checks the official GitHub Releases API on launch or on a manual request, sending its installed version but never monitored targets, ping history or imported host data. Downloads require user approval and are checked against GitHub's SHA-256 digest. Installation requires separate confirmation and repeats identity, version and checksum checks. Replacement can roll back an immediate restart failure; successful process creation is not a restart-health check, and that existing release blocker remains open. Checksum verification is not code signing.
+NetPing has no telemetry, analytics, advertising, account system, silent update agent, or maintainer-controlled backend. It sends ICMP echo requests only to targets explicitly selected by the user after monitoring starts. The standalone edition checks the official GitHub Releases API on launch or on a manual request, sending its installed version but never monitored targets, ping history or imported host data. Downloads require user approval and are checked against GitHub's SHA-256 digest. Installation requires separate confirmation and repeats identity, version and checksum checks. Replacement retains the original until the exact replacement process acknowledges a responsive main window through a current-user-only named pipe. Early exit, timeout or launch failure triggers safe recovery; an unrecoverable lock retains the backup and reports its location. Checksum verification is not code signing.
 
 The Microsoft Store edition disables GitHub update checks, downloads and executable self-replacement; Microsoft Store manages updates. Neither edition scans IP ranges or discovers devices.
 
 ## Key protection
 
-No signing private key is stored in this repository, its GitHub secrets, developer machines, or build artifacts. Signing keys remain under the signing service's control.
+Production signing keys remain under the signing service's control and are never stored in this repository, GitHub secrets or build artifacts. Explicitly approved local development tests may use a short-lived self-signed certificate for isolated test copies. Its temporary private key is deleted after signing, and its trust entry is removed after testing. These copies must never be uploaded as official releases.
 
 ## Release identification
 

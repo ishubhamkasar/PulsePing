@@ -12,6 +12,8 @@ try {
     } else {
         dotnet run --project tests/PulsePing.UpdateChecks/Checks.csproj
         if ($LASTEXITCODE -ne 0) { throw 'Original updater checks failed.' }
+        dotnet run --project tests/NetPing.RecoveryChecks/Checks.csproj
+        if ($LASTEXITCODE -ne 0) { throw 'Update recovery checks failed.' }
         dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj
         $result = $LASTEXITCODE
     }

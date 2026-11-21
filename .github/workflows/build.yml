@@ -37,7 +37,11 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/PulsePing.UpdateChecks/Checks.csproj
 
-      - name: Build NetPing and legacy update bridge
+      - name: Verify update startup recovery
+        shell: pwsh
+        run: dotnet run --project tests/NetPing.RecoveryChecks/Checks.csproj
+
+      - name: Build NetPing and legacy update bridge artifacts
         shell: pwsh
         run: |
           ./scripts/Build-Release.ps1
