@@ -139,20 +139,26 @@ replace, submit again or change its publication timing.
 ## Temporary certificates and outstanding work
 
 - E6705B05E2B14986D96269153721C2C03FE8A519: removed after first test cycle.
-- 31EDC40F0284C84D8C5AEAD745BCEF74291E2F2D: superseded; still trusted because
-  the Windows administrator prompt for cleanup was cancelled.
+- 31EDC40F0284C84D8C5AEAD745BCEF74291E2F2D: removed by the later approved
+  cleanup-only administrator operation; exit code zero.
 - 9B9E9442EC77DF5A6D6F50B357DF2393F35BA919: explicitly approved by owner;
   Windows UAC cancelled before import; not trusted or installed. Test artifacts are under
   `artifacts/local-msix-test/5cd3a5ab3b6d4f8ebc0d3a2e773f3093`.
 
 All three private keys were destroyed after signing. Trust is limited to Local
-Machine Trusted People, never Trusted Root. Final cleanup must remove the exact
-temporary certificates and test package and be verified.
+Machine Trusted People, never Trusted Root. Final read-only verification confirmed
+the test package and all three certificates are absent. Evidence:
+`artifacts/local-msix-test/5cd3a5ab3b6d4f8ebc0d3a2e773f3093/final-environment-check.json`.
+Microsoft SDK/WACK remain installed as approved; no unrelated applications were removed.
 
 The previous test package was removed before the cancelled UAC prompt; its
 synthetic LocalState was backed up under the final test artifact folder. After
 the owner's deferral, final certificate import/install was abandoned. A cleanup-only
-administrator operation was requested for the remaining superseded certificate.
+administrator operation completed for the remaining superseded certificate.
+
+Signed/unsigned payload comparison verified 356 unchanged entries, excluding
+signing metadata; all 64 package PNG resources remain present. The final signed
+copy was prepared but never installed after the owner deferred the update.
 
 Outstanding: final installed-package/WACK checks, shell icon visual checks,
 latest package/screenshot draft replacement and certification decision. Windows
