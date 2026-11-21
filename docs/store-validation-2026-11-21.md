@@ -13,11 +13,22 @@ products. Availability succeeded; name was reserved as **9MWSJ6ZDCNR6** and
 Product identity and publisher were read directly and recorded in
 `packaging/Store/identity.json`.
 
-Package upload was attempted but **automatic approval review rejected the upload**,
-stating that sending this unsigned artifact/code to Microsoft Partner Center was
-not specifically authorized. No file was sent. The file chooser was cancelled.
-Explicit approval for this concrete artifact-to-draft transfer is the next gate.
-Draft sections remain Not started; no certification or publish action was taken.
+The initial upload was rejected by automatic approval review and cancelled. After
+the owner renewed the deployment instructions (including draft upload) and opened
+Partner Center, the exact candidate below was uploaded and the Packages section
+saved. The overview now shows **Validated / Complete** for
+`PulsePing_1.0.4.0_x64.msix`; Submission 1 remains **In draft**.
+
+Partner Center reported one package acceptance warning: **runFullTrust requires
+approval**. This is not certification approval. Desktop is the only selected
+device family; automatic availability to future device families is disabled.
+An initial setting action was blocked by automatic review as a possible expansion
+of availability. Screenshot verification showed the option was already checked;
+disabling that default and saving the narrower desktop scope succeeded.
+
+Pricing/availability, Properties, Age ratings and Store listings remain Not
+started; Submission options is Incomplete. Submit for certification is disabled.
+No certification or publish action was taken.
 
 ## Build and automated evidence
 
@@ -91,8 +102,8 @@ development evidence, not approved listing artwork. Recapture after stabilizatio
 
 ## Remaining owner and release decisions
 
-Approve uploading this exact unsigned candidate to the existing draft only, or
-defer upload until the stabilized release candidate. Provide an approved disposable
+Replace this uploaded development candidate with the stabilized release candidate
+before certification. Provide an approved disposable
 Windows test environment and signing/registration method; machine-wide certificate
 trust needs explicit approval. Confirm public privacy/support endpoints, category,
 markets/pricing, IARC answers and any legal declarations. Listing copy, notes and
