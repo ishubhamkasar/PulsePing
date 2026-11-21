@@ -161,6 +161,9 @@ internal static partial class Checks
         ("B09 malformed JSON preserves session", () => InvalidImport("{not-json")),
         ("B10 empty host list preserves session", () => InvalidImport("[]")),
         ("B11 null document preserves session", () => InvalidImport("null")),
+        ("B14 invalid address preserves session", () => InvalidImport("[{\"Address\":\"not a host\",\"IntervalSeconds\":1,\"TimeoutMs\":900}]")),
+        ("B15 invalid timing preserves session", () => InvalidImport("[{\"Address\":\"localhost\",\"IntervalSeconds\":0,\"TimeoutMs\":900}]")),
+        ("B16 mixed valid and invalid import preserves session", () => InvalidImport("[{\"Address\":\"localhost\",\"IntervalSeconds\":1,\"TimeoutMs\":900},null]")),
         ("B12 import at supported limit", () =>
         {
             using var form = new MainForm(); Import(form, JsonSerializer.Serialize(Definitions(64)));

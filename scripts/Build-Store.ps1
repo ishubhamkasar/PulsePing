@@ -2,6 +2,7 @@
 param(
     [string]$IdentityPath,
     [string]$MakeAppxPath,
+    [string]$MakePriPath,
     [switch]$PayloadOnly
 )
 Set-StrictMode -Version Latest
@@ -26,6 +27,8 @@ if (-not $PayloadOnly) {
             Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
     }
     if (-not $MakeAppxPath -or -not (Test-Path -LiteralPath $MakeAppxPath -PathType Leaf)) { throw 'Windows SDK MakeAppx.exe is required. Supply -MakeAppxPath or install the Windows SDK packaging tools.' }
+    if (-not $MakePriPath) { $MakePriPath = Join-Path (Split-Path $MakeAppxPath) 'makepri.exe' }
+    if (-not (Test-Path -LiteralPath $MakePriPath)) { throw 'MakePri.exe is required for scale-qualified icons.' }
 }
 # Fresh output and intermediate trees prevent stale standalone/Store binaries being mixed.
 $run = Join-Path $root ('artifacts/store/' + [guid]::NewGuid().ToString('N'))
@@ -53,6 +56,11 @@ $manifest.Package.Identity.SetAttribute('Publisher', [string]$identity.Publisher
 $manifest.Package.Identity.SetAttribute('Version', $packageVersion)
 $manifest.Package.Properties.PublisherDisplayName = [string]$identity.PublisherDisplayName
 $manifest.Save((Join-Path $payload 'AppxManifest.xml'))
+$priConfig = Join-Path $run 'priconfig.xml'
+& $MakePriPath createconfig /cf $priConfig /dq en-US /pv 10.0.0 /o
+if ($LASTEXITCODE -ne 0) { throw 'MakePRI configuration failed.' }
+& $MakePriPath new /pr $payload /cf $priConfig /mn (Join-Path $payload 'AppxManifest.xml') /of (Join-Path $payload 'resources.pri') /o
+if ($LASTEXITCODE -ne 0) { throw 'MakePRI resource indexing failed.' }
 $package = Join-Path $run "PulsePing_${packageVersion}_x64.msix"
 # Keep MakeAppx semantic validation enabled: never pass /nv.
 & $MakeAppxPath pack /d $payload /p $package

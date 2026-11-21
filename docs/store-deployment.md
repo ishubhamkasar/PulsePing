@@ -99,7 +99,8 @@ standalone downloads and checksum/consent-adjacent behavior without real install
 
 1. Coordinate with Master Hub before integrating a stabilized WS04/release branch.
    Keep this branch isolated; do not merge, push, tag or release it yet.
-2. Resolve D06/D07 import validation and D08 dashboard overflow; complete WS03 UAT.
+2. D06/D07 import validation and D08 dashboard overflow now pass automated checks.
+   Complete installed native UAT; see `store-candidate-1.0.5.md` for current evidence.
 3. In an owner-provided disposable Windows test environment, sign with an approved
    development certificate matching the exact Publisher or use an approved
    development registration workflow. Do not trust a certificate machine-wide
@@ -110,8 +111,9 @@ standalone downloads and checksum/consent-adjacent behavior without real install
 5. Install/run Windows App Certification Kit in that environment and retain results.
 6. Finalize listing artwork, stable public privacy/support URLs, age ratings,
    markets/pricing, declarations and full-trust justification with the owner.
-7. Choose the approved release version, rebuild and validate the exact package,
-   replace any development draft package, then obtain explicit certification approval.
+7. Candidate 1.0.5.0 is built; validate the exact installed package before certification.
+   The owner authorized submission once validation and required owner decisions are
+   complete. Do not submit while the current report lists open release blockers.
 
 ## Microsoft references checked 2026-11-21
 

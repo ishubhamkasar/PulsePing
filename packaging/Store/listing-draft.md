@@ -1,5 +1,12 @@
 # PulsePing listing draft — not approved for public submission
 
+Current status (2026-11-21): English listing saved Complete with the description,
+short description, feature and two genuine desktop screenshots. Approved logo and
+abstract hero are uploaded. Privacy/support are public and saved in Properties;
+the corrected privacy policy is published. See `docs/store-candidate-1.0.5.md` for
+current evidence and blockers. The older planning notes below are historical and
+must not override that report. Certification has not been submitted.
+
 Product name: PulsePing
 Publisher (verified): Shubham Kasar
 Brand: KasarX

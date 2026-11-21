@@ -285,7 +285,8 @@ internal sealed class MainForm : Form
         ref int value, int valueSize);
 
     private readonly CanvasPanel _toolbar = new() { Dock = DockStyle.Top, Height = 52 };
-    private readonly CanvasPanel _board = new() { Dock = DockStyle.Fill, AutoScroll = false };
+    private readonly CanvasPanel _board = new() { Dock = DockStyle.Fill, AutoScroll = true };
+    private bool _layingOutCards;
     private readonly HostRegistry _hosts = new();
     // Layout projection only; ownership never depends on docking.
     private List<MonitorCard> _cards => _hosts.All.Where(h => h.Window is null).Select(h => h.Card).ToList();
@@ -536,22 +537,33 @@ internal sealed class MainForm : Form
 
     private void LayoutCards()
     {
+        if (_layingOutCards) return;
+        _layingOutCards = true;
+        _board.SuspendLayout();
+        try
+        {
         var cards = _cards;
-        if (_board.ClientSize.Width < 20 || cards.Count == 0) return;
+        if (cards.Count == 0) { _board.AutoScrollMinSize = Size.Empty; return; }
+        if (_board.ClientSize.Width < 20) return;
         const int gap = 12;
-        int visibleWidth = _board.ClientSize.Width;
+        // Reserve scrollbar width consistently so its appearance cannot oscillate columns.
+        int visibleWidth = _board.ClientSize.Width - (_board.VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth);
         int supportedColumns = Math.Max(1, (visibleWidth - gap) / (300 + gap));
         int columns = Math.Min(Math.Min(_layoutColumns, cards.Count), supportedColumns);
         int rows = (int)Math.Ceiling(cards.Count / (double)columns);
         int width = Math.Max(300, (visibleWidth - gap * (columns + 1)) / columns);
         int availableHeight = _board.ClientSize.Height - gap * (rows + 1);
         int height = Math.Max(260, availableHeight / Math.Max(1, rows));
+        _board.AutoScrollMinSize = new Size(0, gap + rows * (height + gap));
+        Point scroll = _board.AutoScrollPosition;
         for (int i = 0; i < cards.Count; i++)
         {
             int row = i / columns;
             int column = i % columns;
-            cards[i].SetBounds(gap + column * (width + gap), gap + row * (height + gap), width, height);
+            cards[i].SetBounds(gap + column * (width + gap) + scroll.X, gap + row * (height + gap) + scroll.Y, width, height);
         }
+        }
+        finally { _board.ResumeLayout(true); _layingOutCards = false; }
     }
 
     private void ShowMenu(object? sender, EventArgs e)
@@ -662,9 +674,18 @@ internal sealed class MainForm : Form
         {
             var definitions = JsonSerializer.Deserialize<HostDefinition[]>(File.ReadAllText(dialog.FileName)) ?? [];
             if (definitions.Length == 0) throw new InvalidDataException("The file contains no hosts.");
+            if (definitions.Length > 64) throw new InvalidDataException("A host list can contain at most 64 hosts. The current session was not changed.");
+            foreach (var definition in definitions)
+            {
+                if (definition is null || string.IsNullOrWhiteSpace(definition.Address) ||
+                    Uri.CheckHostName(definition.Address.Trim()) == UriHostNameType.Unknown ||
+                    definition.IntervalSeconds is < 1 or > 60 || definition.TimeoutMs is < 100 or > 5000)
+                    throw new InvalidDataException("Each host must have a valid hostname or IP address, an interval of 1–60 seconds, and a timeout of 100–5000 milliseconds. The current session was not changed.");
+            }
             foreach (var host in _hosts.All) RemoveOwnedCard(host.Card);
             _board.Controls.Clear();
-            foreach (var definition in definitions.Take(64)) AddCard(false, definition);
+            _board.AutoScrollPosition = Point.Empty;
+            foreach (var definition in definitions) AddCard(false, definition);
             while (_cards.Count < 2) AddCard(false);
             LayoutCards();
         }
@@ -943,7 +964,7 @@ internal sealed class HostSettingsDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(420, 290);
+        ClientSize = new Size(480, 290);
         BackColor = theme.Background;
         ForeColor = theme.Foreground;
         Font = Typography.Interface(9.5f);
@@ -990,7 +1011,7 @@ internal sealed class HostSettingsDialog : Form
             TextColor = theme.Foreground, BackColor = theme.Background,
             DialogResult = DialogResult.Cancel
         };
-        cancel.SetBounds(204, 238, 88, 36);
+        cancel.SetBounds(264, 238, 88, 36);
         Controls.Add(cancel);
 
         var save = new PillButton
@@ -1000,7 +1021,7 @@ internal sealed class HostSettingsDialog : Form
             TextColor = Color.White, BackColor = theme.Background,
             DialogResult = DialogResult.OK
         };
-        save.SetBounds(302, 238, 88, 36);
+        save.SetBounds(362, 238, 88, 36);
         Controls.Add(save);
         AcceptButton = save;
         CancelButton = cancel;
