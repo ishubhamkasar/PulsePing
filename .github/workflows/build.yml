@@ -37,15 +37,22 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/PulsePing.UpdateChecks/Checks.csproj
 
-      - name: Build standalone executable
+      - name: Build NetPing and legacy update bridge
         shell: pwsh
-        run: ./scripts/Build-Release.ps1
+        run: |
+          ./scripts/Build-Release.ps1
+          ./scripts/Build-Release.ps1 -LegacyUpdateBridge
+          New-Item -ItemType Directory artifacts/release -Force | Out-Null
+          $current = Get-ChildItem artifacts/standalone/*/build-evidence.json | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+          $bridge = Get-ChildItem artifacts/legacy-bridge/*/build-evidence.json | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+          Copy-Item -LiteralPath $current.Executable -Destination artifacts/release/NetPing.exe
+          Copy-Item -LiteralPath $bridge.Executable -Destination artifacts/release/PulsePing-bridge-win-x64.exe
 
       - name: Upload unsigned build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PulsePing-1.0.4-unsigned-win-x64
-          path: artifacts/PulsePing1.0.exe
+          name: NetPing-unsigned-win-x64
+          path: artifacts/release/*.exe
           if-no-files-found: error
 
   publish-unsigned-evaluation-archive:
@@ -59,7 +66,7 @@ jobs:
       - name: Download verified unsigned artifact
         uses: actions/download-artifact@v8
         with:
-          name: PulsePing-1.0.4-unsigned-win-x64
+          name: NetPing-unsigned-win-x64
           path: artifacts
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
@@ -67,13 +74,13 @@ jobs:
 
       - name: Create evaluation archive
         shell: pwsh
-        run: Compress-Archive -LiteralPath artifacts/PulsePing1.0.exe -DestinationPath artifacts/PulsePing1.0-win-x64.zip -CompressionLevel Optimal -Force
+        run: Compress-Archive -LiteralPath artifacts/NetPing.exe -DestinationPath artifacts/NetPing-win-x64.zip -CompressionLevel Optimal
 
       - name: Attach archive to existing release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.release_tag }}" artifacts/PulsePing1.0-win-x64.zip --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ inputs.release_tag }}" artifacts/NetPing-win-x64.zip --repo "${{ github.repository }}"
 
   publish-public-preview:
     needs: build-windows-x64
@@ -86,7 +93,7 @@ jobs:
       - name: Download release executable
         uses: actions/download-artifact@v8
         with:
-          name: PulsePing-1.0.4-unsigned-win-x64
+          name: NetPing-unsigned-win-x64
           path: artifacts
 
       - name: Publish unsigned public preview
@@ -94,6 +101,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $asset = "artifacts/PulsePing-$($env:GITHUB_REF_NAME)-win-x64.exe"
-          Copy-Item -LiteralPath artifacts/PulsePing1.0.exe -Destination $asset
-          gh release create "$env:GITHUB_REF_NAME" $asset --repo "$env:GITHUB_REPOSITORY" --title "PulsePing $env:GITHUB_REF_NAME - public preview" --notes "PulsePing $env:GITHUB_REF_NAME is available as a public preview. This Windows executable is unsigned, so Windows may show an Unknown Publisher warning. Download only from this official PulsePing release page."
+          $asset = "artifacts/NetPing-$($env:GITHUB_REF_NAME)-win-x64.exe"
+          $bridge = "artifacts/PulsePing-$($env:GITHUB_REF_NAME)-win-x64.exe"
+          Copy-Item -LiteralPath artifacts/NetPing.exe -Destination $asset
+          Copy-Item -LiteralPath artifacts/PulsePing-bridge-win-x64.exe -Destination $bridge
+          $built = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $asset)).ProductVersion.Split('+')[0]
+          if ($env:GITHUB_REF_NAME.TrimStart('v') -ne $built) { throw 'Tag must match the built project version.' }
+          gh release create "$env:GITHUB_REF_NAME" $asset $bridge --draft --repo "$env:GITHUB_REPOSITORY" --title "NetPing $env:GITHUB_REF_NAME - public preview" --notes "NetPing was previously known as PulsePing. Unsigned Windows preview; the PulsePing-named executable is the compatibility bridge for existing updaters. Release approval and installed upgrade validation are required before publication."

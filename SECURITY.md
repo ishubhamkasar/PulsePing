@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest published PulsePing release.
+Security fixes are provided for the latest published NetPing release.
 
 ## Reporting a vulnerability
 
@@ -10,7 +10,7 @@ Please use [GitHub's private vulnerability-reporting feature](https://github.com
 
 Include:
 
-- the affected PulsePing version;
+- the affected NetPing version;
 - Windows version and architecture;
 - clear reproduction steps;
 - expected and observed behavior; and
@@ -20,4 +20,4 @@ Reports will be acknowledged as soon as practical. A validated issue will be inv
 
 ## Scope
 
-PulsePing monitors only targets explicitly supplied by the user. Requests to add IP-range scanning, subnet discovery, automatic target enumeration, credential collection, persistence, or security-control bypasses are outside the project's intended scope.
+NetPing monitors only targets explicitly supplied by the user. Requests to add IP-range scanning, subnet discovery, automatic target enumeration, credential collection, persistence, or security-control bypasses are outside the project's intended scope.

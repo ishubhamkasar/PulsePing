@@ -1,6 +1,6 @@
-# Contributing to PulsePing
+# Contributing to NetPing
 
-Thank you for helping improve PulsePing.
+Thank you for helping improve NetPing.
 
 ## Before contributing
 
@@ -21,11 +21,11 @@ Run:
 pwsh ./scripts/Build-Release.ps1
 ```
 
-Confirm that `artifacts/PulsePing1.0.exe` starts successfully and that existing monitoring behavior still works.
+Confirm that `artifacts/standalone/<run-id>/NetPing.exe` starts successfully and that existing monitoring behavior still works.
 
 ## Project boundaries
 
-PulsePing accepts only targets explicitly entered by the user. Contributions must not add IP-range scanning, subnet discovery, automatic address enumeration, covert telemetry, credential collection, or security-control bypasses.
+NetPing accepts only targets explicitly entered by the user. Contributions must not add IP-range scanning, subnet discovery, automatic address enumeration, covert telemetry, credential collection, or security-control bypasses.
 
 ## License
 

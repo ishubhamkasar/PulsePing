@@ -39,7 +39,7 @@ dotnet publish $project -c Release -r win-x64 --self-contained true -o $payload 
     -p:IncludeNativeLibrariesForSelfExtract=false -p:ContinuousIntegrationBuild=true `
     "-p:BaseIntermediateOutputPath=$run/obj/" "-p:BaseOutputPath=$run/bin/"
 if ($LASTEXITCODE -ne 0) { throw "Store publish failed: $LASTEXITCODE" }
-foreach ($file in 'PulsePing.exe','PulsePing.dll','coreclr.dll','System.Windows.Forms.dll','System.Drawing.Common.dll') {
+foreach ($file in 'NetPing.exe','NetPing.dll','coreclr.dll','System.Windows.Forms.dll','System.Drawing.Common.dll') {
     if (-not (Test-Path -LiteralPath (Join-Path $payload $file))) { throw "Self-contained payload missing $file" }
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $payload
@@ -61,7 +61,7 @@ $priConfig = Join-Path $run 'priconfig.xml'
 if ($LASTEXITCODE -ne 0) { throw 'MakePRI configuration failed.' }
 & $MakePriPath new /pr $payload /cf $priConfig /mn (Join-Path $payload 'AppxManifest.xml') /of (Join-Path $payload 'resources.pri') /o
 if ($LASTEXITCODE -ne 0) { throw 'MakePRI resource indexing failed.' }
-$package = Join-Path $run "PulsePing_${packageVersion}_x64.msix"
+$package = Join-Path $run "NetPing_${packageVersion}_x64.msix"
 # Keep MakeAppx semantic validation enabled: never pass /nv.
 & $MakeAppxPath pack /d $payload /p $package
 if ($LASTEXITCODE -ne 0) { throw "MakeAppx validation/pack failed: $LASTEXITCODE" }

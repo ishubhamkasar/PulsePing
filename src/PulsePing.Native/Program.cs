@@ -1,4 +1,4 @@
-// PulsePing - native Windows ICMP monitor
+// NetPing - native Windows ICMP monitor
 // Copyright (C) 2026 Shubham Kasar
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -149,6 +149,7 @@ internal sealed class PillButton : Button
 
 internal sealed class BrandMark : Control
 {
+    private readonly Image? _logo;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color Accent { get; set; } = Color.DodgerBlue;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -156,6 +157,8 @@ internal sealed class BrandMark : Control
 
     public BrandMark()
     {
+        using var source = typeof(BrandMark).Assembly.GetManifestResourceStream("NetPing.AppLogo.png");
+        if (source is not null) { using var image = Image.FromStream(source); _logo = new Bitmap(image); }
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
@@ -163,28 +166,16 @@ internal sealed class BrandMark : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(1, 1, Width - 3, Height - 3);
-        using var path = DrawingTools.Rounded(rect, 9);
-        using var fill = new SolidBrush(Accent);
-        e.Graphics.FillPath(fill, path);
-        using var pulse = new Pen(Color.White, 1.8f)
-        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        float y = Height / 2f;
-        PointF[] points =
-        [
-            new(7f, y), new(11f, y), new(14f, y - 5), new(18f, y + 5),
-            new(22f, y - 2), new(25f, y), new(Width - 7f, y)
-        ];
-        e.Graphics.DrawLines(pulse, points);
+        if (_logo is null) return;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        int size = Math.Min(Width, Height);
+        e.Graphics.DrawImage(_logo, (Width - size) / 2, (Height - size) / 2, size, size);
+    }
 
-        // A restrained packet highlight travels across the pulse trace.
-        float packetX = 7f + (Width - 14f) * AnimationPhase;
-        float packetY = y + MathF.Sin(AnimationPhase * MathF.PI * 2f) * 1.5f;
-        using var glow = new SolidBrush(Color.FromArgb(55, Color.White));
-        using var packet = new SolidBrush(Color.White);
-        e.Graphics.FillEllipse(glow, packetX - 5, packetY - 5, 10, 10);
-        e.Graphics.FillEllipse(packet, packetX - 2, packetY - 2, 4, 4);
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _logo?.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -300,7 +291,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PulsePing";
+        Text = "NetPing";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1180, 600);
         MinimumSize = new Size(780, 420);
@@ -458,7 +449,7 @@ internal sealed class MainForm : Form
         if (host is null || host.Window is not null || _hostsClosed) return;
         var popup = new DetachedMonitorWindow
         {
-            Text = string.IsNullOrWhiteSpace(card.Address) ? "PulsePing — Monitor" : $"PulsePing — {card.Address}",
+            Text = string.IsNullOrWhiteSpace(card.Address) ? "NetPing — Monitor" : $"NetPing — {card.Address}",
             StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(520, 500),
             MinimumSize = new Size(380, 300),
@@ -581,7 +572,7 @@ internal sealed class MainForm : Form
         else
             menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("About PulsePing", null, (_, _) =>
+        menu.Items.Add("About NetPing", null, (_, _) =>
         {
             using var about = new AboutDialog(_theme, Icon);
             about.ShowDialog(this);
@@ -595,7 +586,7 @@ internal sealed class MainForm : Form
         if (_updateCheckRunning)
         {
             if (showNoUpdateMessage)
-                MessageBox.Show(this, "An update check is already running.", "PulsePing updates",
+                MessageBox.Show(this, "An update check is already running.", "NetPing updates",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -609,10 +600,10 @@ internal sealed class MainForm : Form
             if (result.IsUpdateAvailable)
             {
                 DialogResult download = MessageBox.Show(this,
-                    $"PulsePing {result.LatestVersionText} is available.\n" +
+                    $"NetPing {result.LatestVersionText} is available.\n" +
                     $"You are currently using {UpdateChecker.CurrentVersionText}.\n\n" +
                     "Download the update now? You can review the download progress and choose when to install.",
-                    "PulsePing update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    "NetPing update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (download == DialogResult.Yes)
                 {
                     using var updater = new UpdateDownloadDialog(result, _theme);
@@ -623,9 +614,9 @@ internal sealed class MainForm : Form
             else if (showNoUpdateMessage)
             {
                 MessageBox.Show(this,
-                    $"PulsePing {UpdateChecker.CurrentVersionText} is up to date.\n" +
+                    $"NetPing {UpdateChecker.CurrentVersionText} is up to date.\n" +
                     $"The latest public release is {result.LatestVersionText}.",
-                    "PulsePing updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "NetPing updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
@@ -636,7 +627,7 @@ internal sealed class MainForm : Form
             if (showNoUpdateMessage && !IsDisposed && !Disposing)
             {
                 MessageBox.Show(this,
-                    "PulsePing could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
+                    "NetPing could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
                     ex.Message,
                     "Update check failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -651,9 +642,9 @@ internal sealed class MainForm : Form
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export PulsePing hosts",
-            Filter = "PulsePing host list (*.json)|*.json",
-            FileName = "pulseping-hosts.json"
+            Title = "Export NetPing hosts",
+            Filter = "NetPing host list (*.json)|*.json",
+            FileName = "netping-hosts.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var definitions = _hosts.All.Select(host => host.Card.GetDefinition()).
@@ -666,8 +657,8 @@ internal sealed class MainForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Import PulsePing hosts",
-            Filter = "PulsePing host list (*.json)|*.json"
+            Title = "Import NetPing hosts",
+            Filter = "NetPing host list (*.json)|*.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
@@ -732,7 +723,7 @@ internal sealed class AboutDialog : Form
 
     public AboutDialog(AppTheme theme, Icon? appIcon)
     {
-        Text = "About PulsePing";
+        Text = "About NetPing";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -784,21 +775,26 @@ internal sealed class AboutDialog : Form
         _mark.Margin = new Padding(0, 4, 20, 0);
         header.Controls.Add(_mark, 0, 0);
         var identity = Stack();
-        identity.Controls.Add(Label("PulsePing", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
+        identity.Controls.Add(Label("NetPing", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
         identity.Controls.Add(Label("NETWORK MONITOR FOR WINDOWS", Typography.Interface(8.5f, FontStyle.Bold), theme.Accent));
         identity.Controls.Add(Label($"Version {UpdateChecker.CurrentVersionText}", Typography.Interface(9.5f), theme.Muted));
         header.Controls.Add(identity, 1, 0);
         AddRow(header);
         AddSection("ABOUT THE PRODUCT",
-            "PulsePing is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
+            "NetPing is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
         AddSection("CORE CAPABILITIES",
             "• Monitor multiple hosts with configurable intervals and timeouts.\n" +
             "• View live responses, latency history and packet-loss statistics.\n" +
             "• Pause, resume, pop out and pin individual monitors on top.\n" +
             "• Import and export hosts, with light and dark themes.\n" +
-            "• Check for updates in the background on every launch.");
+            (DistributionChannel.AllowsGitHubUpdates
+                ? "• Check for updates in the background on every launch."
+                : "• Receive updates through Microsoft Store."));
         AddSection("PRIVACY & RESPONSIBLE DESIGN",
-            "PulsePing pings only addresses you enter. It performs no range scanning, network discovery or telemetry. Startup update checks contact GitHub without sending monitored addresses or ping history.");
+            "NetPing pings only addresses you enter. It performs no range scanning, network discovery or telemetry. " +
+            (DistributionChannel.AllowsGitHubUpdates
+                ? "Startup update checks contact GitHub without sending monitored addresses or ping history."
+                : "Microsoft Store manages updates; this edition does not check GitHub for updates."));
 
         var credits = Stack();
         credits.Padding = new Padding(18, 14, 18, 14);

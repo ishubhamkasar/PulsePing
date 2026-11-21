@@ -7,7 +7,9 @@ param(
     [string]$Runtime = "win-x64",
 
     [ValidatePattern("^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$")]
-    [string]$Version = "1.0.4"
+    [string]$Version,
+
+    [switch]$LegacyUpdateBridge
 )
 
 Set-StrictMode -Version Latest
@@ -16,8 +18,13 @@ $ErrorActionPreference = "Stop"
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $projectPath = Join-Path $repositoryRoot "src\PulsePing.Native\PulsePing.Native.csproj"
 $artifactsRoot = Join-Path $repositoryRoot "artifacts"
-$publishDirectory = Join-Path $artifactsRoot "publish-$Runtime"
-$releasePath = Join-Path $artifactsRoot "PulsePing1.0.exe"
+[xml]$projectMetadata = Get-Content -LiteralPath $projectPath -Raw
+if (-not $Version) { $Version = [string]$projectMetadata.Project.PropertyGroup[0].Version }
+$variant = if ($LegacyUpdateBridge) { 'legacy-bridge' } else { 'standalone' }
+$runDirectory = Join-Path $artifactsRoot ("$variant/" + [guid]::NewGuid().ToString('N'))
+$publishDirectory = Join-Path $runDirectory "publish-$Runtime"
+$releaseName = if ($LegacyUpdateBridge) { "PulsePing-v$Version-$Runtime.exe" } else { 'NetPing.exe' }
+$releasePath = Join-Path $runDirectory $releaseName
 
 if (-not (Test-Path -LiteralPath $projectPath -PathType Leaf)) {
     throw "Project file not found: $projectPath"
@@ -43,19 +50,25 @@ dotnet publish $projectPath `
     --self-contained true `
     --output $publishDirectory `
     -p:Version=$Version `
+    -p:DistributionChannel=Standalone `
+    "-p:LegacyUpdateBridge=$($LegacyUpdateBridge.IsPresent.ToString().ToLowerInvariant())" `
+    "-p:BaseIntermediateOutputPath=$runDirectory/obj/" `
+    "-p:BaseOutputPath=$runDirectory/bin/" `
     -p:ContinuousIntegrationBuild=true
 
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-$publishedExecutable = Join-Path $publishDirectory "PulsePing.exe"
+$publishedExecutable = Join-Path $publishDirectory "NetPing.exe"
 if (-not (Test-Path -LiteralPath $publishedExecutable -PathType Leaf)) {
     throw "Published executable not found: $publishedExecutable"
 }
 
 Copy-Item -LiteralPath $publishedExecutable -Destination $releasePath -Force
 $hash = Get-FileHash -LiteralPath $releasePath -Algorithm SHA256
+[ordered]@{Version=$Version;Variant=$variant;Executable=$releasePath;Sha256=$hash.Hash} |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runDirectory 'build-evidence.json')
 
 Write-Host "Built unsigned release: $releasePath"
 Write-Host "SHA-256: $($hash.Hash)"

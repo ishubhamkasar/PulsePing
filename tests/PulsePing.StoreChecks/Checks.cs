@@ -11,6 +11,9 @@ internal static class Checks
     {
         try
         {
+            Assert(UpdateInstaller.IsSupportedProduct("NetPing Network Monitor"), "NetPing executable product accepted");
+            Assert(UpdateInstaller.IsSupportedProduct("PulsePing Network Monitor"), "Legacy bridge executable product accepted");
+            Assert(!UpdateInstaller.IsSupportedProduct("NetPing Pro") && !UpdateInstaller.IsSupportedProduct(null), "Unrelated executable identities rejected");
             Assert(DistributionChannel.AllowsStandaloneUpdates(false, 15700), "Unpackaged standalone allows updates");
             Assert(!DistributionChannel.AllowsStandaloneUpdates(false, 122), "Package identity blocks updates");
             Assert(!DistributionChannel.AllowsStandaloneUpdates(false, 0), "Package success blocks updates");

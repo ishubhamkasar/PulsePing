@@ -1,6 +1,6 @@
 # Development and validation
 
-WS03 retains application version **1.0.4**. Run from the repository root on
+NetPing rebranding retains the Store baseline candidate version **1.0.5**. See netping-rebrand-report.md for current validation; the milestone discussion below records historical evidence. Run from the repository root on
 Windows x64 with PowerShell 7 and the .NET Windows Desktop SDK components.
 The headless tests still instantiate WinForms controls and require Windows;
 they are not cross-platform tests or visual smoke tests.
@@ -116,25 +116,19 @@ recorded in [WS02 monitoring](ws02-monitoring.md).
 
 ## Standalone packaging without losing prior artifacts
 
-The original `scripts/Build-Release.ps1` removes `artifacts/publish-win-x64`
-and replaces `artifacts/PulsePing1.0.exe`. Inspect these paths first. Preserve
-existing outputs by moving them to a new, uniquely named directory under
-`artifacts/` before running it; never delete baseline backups. Resolve absolute
-paths and verify they are inside this repository's artifacts directory before
-moving anything. Alternatively publish into a fresh directory for investigation,
-but validate the original script for a packaging checkpoint.
+The current script creates a unique `artifacts/standalone/<run-id>/` directory,
+with isolated build intermediates and `build-evidence.json`. Previous outputs are
+preserved. `-LegacyUpdateBridge` builds the separately named compatibility asset
+under `artifacts/legacy-bridge/<run-id>/`. The project version defaults to 1.0.5;
+this development rebrand does not increment it.
 
 ```powershell
-# Only after inspecting/preserving existing outputs:
 pwsh ./scripts/Build-Release.ps1
-(Get-Item artifacts/PulsePing1.0.exe).VersionInfo.FileVersion
-Get-FileHash artifacts/PulsePing1.0.exe -Algorithm SHA256
-git diff -- src .github/workflows
-git status --short
+pwsh ./scripts/Build-Release.ps1 -LegacyUpdateBridge
 ```
 
-The executable must remain version **1.0.4.0**, x64 and unsigned for WS03.
-Build outputs, logs, caches, downloaded SDKs and workstation paths stay untracked.
-
+The executable remains x64 and unsigned. Build outputs, logs, caches, downloaded
+SDKs and workstation paths stay untracked. See netping-rebrand-report.md for the
+current candidate; older milestone evidence follows.
 WS03 ownership contracts, current counts and the desktop validation blocker are
 recorded in [WS03 ownership](ws03-ownership.md).

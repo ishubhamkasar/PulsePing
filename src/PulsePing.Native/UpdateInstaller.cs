@@ -11,6 +11,8 @@ internal sealed record InstallRequest(string Target, string OriginalHash, string
 
 internal static class UpdateInstaller
 {
+    internal static bool IsSupportedProduct(string? product) => product is "NetPing Network Monitor" or "PulsePing Network Monitor";
+
     internal static string Hash(string path)
     {
         using var stream = File.OpenRead(path);
@@ -20,7 +22,7 @@ internal static class UpdateInstaller
     public static void Start(DownloadedUpdate update)
     {
         DistributionChannel.RequireStandaloneUpdates();
-        string target = Environment.ProcessPath ?? throw new IOException("Cannot locate PulsePing.");
+        string target = Environment.ProcessPath ?? throw new IOException("Cannot locate NetPing.");
         string directory = Path.GetDirectoryName(update.Path)!;
         if (!Hash(update.Path).Equals(update.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The downloaded update changed. Please download it again.");
@@ -56,19 +58,19 @@ internal static class UpdateInstaller
             {
                 using var parent = Process.GetProcessById(request.ParentId);
                 if (parent.StartTime.ToUniversalTime().Ticks == request.ParentStartedUtc && !parent.WaitForExit(60000))
-                    throw new IOException("PulsePing is still running. Close it and try installing again.");
+                    throw new IOException("NetPing is still running. Close it and try installing again.");
             }
             catch (ArgumentException) { /* Parent already exited. */ }
             string backup = target + ".previous-" + Guid.NewGuid().ToString("N");
             staged = target + ".update-" + Guid.NewGuid().ToString("N");
             File.Copy(candidate, staged, false);
             var identity = FileVersionInfo.GetVersionInfo(staged);
-            if (identity.ProductName != "PulsePing Network Monitor" ||
+            if (!IsSupportedProduct(identity.ProductName) ||
                 !Version.TryParse(identity.FileVersion, out var actualVersion) ||
                 !Version.TryParse(request.Version, out var expectedVersion) ||
                 actualVersion.Major != expectedVersion.Major || actualVersion.Minor != expectedVersion.Minor ||
                 actualVersion.Build != expectedVersion.Build)
-                throw new InvalidDataException("The downloaded executable does not match the PulsePing release version.");
+                throw new InvalidDataException("The downloaded executable does not match the NetPing release version.");
             if (!Hash(staged).Equals(request.UpdateHash, StringComparison.OrdinalIgnoreCase) ||
                 !Hash(target).Equals(request.OriginalHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("An application file changed during installation. The existing app was preserved.");
@@ -89,9 +91,9 @@ internal static class UpdateInstaller
         }
         catch (Exception ex)
         {
-            MessageBox.Show("PulsePing could not finish the update.\n\n" + ex.Message +
+            MessageBox.Show("NetPing could not finish the update.\n\n" + ex.Message +
                 "\n\nYour application has not been removed. Reopen it and try again.",
-                "PulsePing update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                "NetPing update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { if (staged is not null) { try { File.Delete(staged); } catch { } } }
     }

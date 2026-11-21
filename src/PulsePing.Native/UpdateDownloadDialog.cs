@@ -16,7 +16,7 @@ internal sealed class UpdateDownloadDialog : Form
 
     public UpdateDownloadDialog(UpdateCheckResult release, AppTheme theme)
     {
-        Text = "PulsePing update";
+        Text = "NetPing update";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = Typography.Interface(10f);
@@ -31,7 +31,7 @@ internal sealed class UpdateDownloadDialog : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _heading = new Label { Text = $"Downloading PulsePing {release.LatestVersionText}",
+        _heading = new Label { Text = $"Downloading NetPing {release.LatestVersionText}",
             AutoSize = true, Dock = DockStyle.Top, Font = Typography.Interface(13f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 18) };
         layout.Controls.Add(_heading, 0, 0);
         layout.Controls.Add(_bar, 0, 1);
@@ -44,8 +44,8 @@ internal sealed class UpdateDownloadDialog : Form
         {
             if (_downloading) { _cancellation.Cancel(); _action.Enabled = false; _status.Text = "Cancelling…"; return; }
             if (_download is null) { Close(); return; }
-            if (MessageBox.Show(this, "Install the downloaded update and restart PulsePing now?\n\nActive ping monitors will stop when the app restarts.",
-                    "Install PulsePing update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "Install the downloaded update and restart NetPing now?\n\nActive ping monitors will stop when the app restarts.",
+                    "Install NetPing update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try
             {
                 UpdateInstaller.Start(_download);
@@ -55,7 +55,7 @@ internal sealed class UpdateDownloadDialog : Form
             catch (Exception ex)
             {
                 MessageBox.Show(this, "The update could not be started. Your current app is still running.\n\n" + ex.Message,
-                    "PulsePing update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "NetPing update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
         _later.Click += (_, _) => Close();
@@ -74,7 +74,7 @@ internal sealed class UpdateDownloadDialog : Form
                 });
                 _download = await UpdateChecker.DownloadAsync(release, progress, _cancellation.Token);
                 _bar.Value = 100;
-                _heading.Text = $"PulsePing {release.LatestVersionText} is ready";
+                _heading.Text = $"NetPing {release.LatestVersionText} is ready";
                 _status.Text = "Download complete and verified.\nInstall now, or choose Later to keep working.";
                 _action.Text = "Install and restart";
                 _later.Visible = true;

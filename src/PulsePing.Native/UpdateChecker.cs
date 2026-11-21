@@ -45,7 +45,7 @@ internal static class UpdateChecker
     internal static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("PulsePing", CurrentVersionText));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("NetPing", CurrentVersionText));
         return client;
     }
 
@@ -72,11 +72,15 @@ internal static class UpdateChecker
         if (!Version.TryParse(tag, out var version)) throw new InvalidDataException("Invalid release version.");
         version = new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
         if (!IsOfficialUrl(release.HtmlUrl, "tag/")) throw new InvalidDataException("Invalid release page.");
-        var candidates = release.Assets.Where(a => a.Name.StartsWith("PulsePing", StringComparison.OrdinalIgnoreCase) &&
+        var candidates = release.Assets.Where(a => (a.Name.StartsWith("NetPing-", StringComparison.OrdinalIgnoreCase) ||
+            a.Name.StartsWith("PulsePing", StringComparison.OrdinalIgnoreCase)) &&
             a.Name.EndsWith("win-x64.exe", StringComparison.OrdinalIgnoreCase) &&
             IsOfficialUrl(a.DownloadUrl, "download/")).ToArray();
-        // Ambiguous releases must be corrected by the publisher, never guessed by the updater.
-        var asset = candidates.Length == 1 ? candidates[0] : null;
+        // The transition release can carry one old-client bridge and one NetPing asset.
+        // Prefer the current product, but never guess among duplicate current assets.
+        var current = candidates.Where(a => a.Name.StartsWith("NetPing-", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var asset = current.Length > 0 ? (current.Length == 1 ? current[0] : null)
+            : candidates.Length == 1 ? candidates[0] : null;
         return new(CurrentVersion, version, FormatVersion(version), new Uri(release.HtmlUrl), asset);
     }
 
