@@ -8,12 +8,12 @@
     <Nullable>enable</Nullable>
     <AssemblyName>NetPing</AssemblyName>
     <RootNamespace>PulsePingNative</RootNamespace>
-    <Product>NetPing Network Monitor</Product>
-    <AssemblyTitle>NetPing</AssemblyTitle>
+    <Product>Netping Pro Network Monitor</Product>
+    <AssemblyTitle>Netping Pro</AssemblyTitle>
     <Authors>Shubham Kasar</Authors>
     <Company>Shubham Kasar</Company>
-    <Description>NetPing native Windows multi-host ICMP monitoring application.</Description>
-    <Version>1.0.5</Version>
+    <Description>Netping Pro native Windows multi-host ICMP monitoring application.</Description>
+    <Version>1.6.0</Version>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ishubhamkasar/PulsePing</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

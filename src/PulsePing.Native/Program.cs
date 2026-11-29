@@ -1,4 +1,4 @@
-// NetPing - native Windows ICMP monitor
+// Netping Pro - native Windows ICMP monitor
 // Copyright (C) 2026 Shubham Kasar
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -306,7 +306,7 @@ internal sealed class MainForm : Form
     {
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "NetPing";
+        Text = "Netping Pro";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1180, 600);
         MinimumSize = new Size(780, 420);
@@ -483,7 +483,7 @@ internal sealed class MainForm : Form
         if (host is null || host.Window is not null || _hostsClosed) return;
         var popup = new DetachedMonitorWindow
         {
-            Text = string.IsNullOrWhiteSpace(card.Address) ? "NetPing — Monitor" : $"NetPing — {card.Address}",
+            Text = string.IsNullOrWhiteSpace(card.Address) ? "Netping Pro — Monitor" : $"Netping Pro — {card.Address}",
             StartPosition = FormStartPosition.CenterScreen,
             AutoScaleDimensions = new SizeF(96, 96),
             AutoScaleMode = AutoScaleMode.Dpi,
@@ -608,7 +608,7 @@ internal sealed class MainForm : Form
         else
             menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("About NetPing", null, (_, _) =>
+        menu.Items.Add("About Netping Pro", null, (_, _) =>
         {
             using var about = new AboutDialog(_theme, Icon);
             about.ShowDialog(this);
@@ -622,7 +622,7 @@ internal sealed class MainForm : Form
         if (_updateCheckRunning)
         {
             if (showNoUpdateMessage)
-                MessageBox.Show(this, "An update check is already running.", "NetPing updates",
+                MessageBox.Show(this, "An update check is already running.", "Netping Pro updates",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -636,10 +636,10 @@ internal sealed class MainForm : Form
             if (result.IsUpdateAvailable)
             {
                 DialogResult download = MessageBox.Show(this,
-                    $"NetPing {result.LatestVersionText} is available.\n" +
+                    $"Netping Pro {result.LatestVersionText} is available.\n" +
                     $"You are currently using {UpdateChecker.CurrentVersionText}.\n\n" +
                     "Download the update now? You can review the download progress and choose when to install.",
-                    "NetPing update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    "Netping Pro update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (download == DialogResult.Yes)
                 {
                     using var updater = new UpdateDownloadDialog(result, _theme);
@@ -650,9 +650,9 @@ internal sealed class MainForm : Form
             else if (showNoUpdateMessage)
             {
                 MessageBox.Show(this,
-                    $"NetPing {UpdateChecker.CurrentVersionText} is up to date.\n" +
+                    $"Netping Pro {UpdateChecker.CurrentVersionText} is up to date.\n" +
                     $"The latest public release is {result.LatestVersionText}.",
-                    "NetPing updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "Netping Pro updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
@@ -663,7 +663,7 @@ internal sealed class MainForm : Form
             if (showNoUpdateMessage && !IsDisposed && !Disposing)
             {
                 MessageBox.Show(this,
-                    "NetPing could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
+                    "Netping Pro could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
                     ex.Message,
                     "Update check failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -678,28 +678,61 @@ internal sealed class MainForm : Form
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export NetPing hosts",
-            Filter = "NetPing host list (*.json)|*.json",
+            Title = "Export Netping Pro hosts",
+            Filter = "Netping Pro host list (*.json)|*.json",
             FileName = "netping-hosts.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var definitions = _hosts.All.Select(host => host.Card.GetDefinition()).
             Where(item => !string.IsNullOrWhiteSpace(item.Address)).ToArray();
-        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(definitions,
-            new JsonSerializerOptions { WriteIndented = true }));
+        string? temporaryPath = null;
+        try
+        {
+            string destination = Path.GetFullPath(dialog.FileName);
+            string stagingPath = Path.Combine(Path.GetDirectoryName(destination)!, $".netping-{Guid.NewGuid():N}.tmp");
+            using (var output = new FileStream(stagingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temporaryPath = stagingPath;
+                JsonSerializer.Serialize(output, definitions, new JsonSerializerOptions { WriteIndented = true });
+                output.Flush(flushToDisk: true);
+            }
+            if (File.Exists(destination))
+                File.Replace(stagingPath, destination, destinationBackupFileName: null);
+            else
+                File.Move(stagingPath, destination);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not save the host list. Check that the destination is writable and try again.",
+                "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private void ImportHosts()
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Import NetPing hosts",
-            Filter = "NetPing host list (*.json)|*.json"
+            Title = "Import Netping Pro hosts",
+            Filter = "Netping Pro host list (*.json)|*.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var definitions = JsonSerializer.Deserialize<HostDefinition[]>(File.ReadAllText(dialog.FileName)) ?? [];
+            const int maxHostListBytes = 1024 * 1024;
+            using var input = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (input.Length > maxHostListBytes)
+                throw new InvalidDataException("A host list file can be at most 1 MiB. The current session was not changed.");
+            using var reader = new StreamReader(input);
+            var definitions = JsonSerializer.Deserialize<HostDefinition[]>(reader.ReadToEnd()) ?? [];
             if (definitions.Length == 0) throw new InvalidDataException("The file contains no hosts.");
             if (definitions.Length > 64) throw new InvalidDataException("A host list can contain at most 64 hosts. The current session was not changed.");
             foreach (var definition in definitions)
@@ -759,7 +792,7 @@ internal sealed class AboutDialog : Form
 
     public AboutDialog(AppTheme theme, Icon? appIcon)
     {
-        Text = "About NetPing";
+        Text = "About Netping Pro";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -811,13 +844,13 @@ internal sealed class AboutDialog : Form
         _mark.Margin = new Padding(0, 4, 20, 0);
         header.Controls.Add(_mark, 0, 0);
         var identity = Stack();
-        identity.Controls.Add(Label("NetPing", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
+        identity.Controls.Add(Label("Netping Pro", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
         identity.Controls.Add(Label("NETWORK MONITOR FOR WINDOWS", Typography.Interface(8.5f, FontStyle.Bold), theme.Accent));
         identity.Controls.Add(Label($"Version {UpdateChecker.CurrentVersionText}", Typography.Interface(9.5f), theme.Muted));
         header.Controls.Add(identity, 1, 0);
         AddRow(header);
         AddSection("ABOUT THE PRODUCT",
-            "NetPing is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
+            "Netping Pro is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
         AddSection("CORE CAPABILITIES",
             "• Monitor multiple hosts with configurable intervals and timeouts.\n" +
             "• View live responses, latency history and packet-loss statistics.\n" +
@@ -827,7 +860,7 @@ internal sealed class AboutDialog : Form
                 ? "• Check for updates in the background on every launch."
                 : "• Receive updates through Microsoft Store."));
         AddSection("PRIVACY & RESPONSIBLE DESIGN",
-            "NetPing pings only addresses you enter. It performs no range scanning, network discovery or telemetry. " +
+            "Netping Pro pings only addresses you enter. It performs no range scanning, network discovery or telemetry. " +
             (DistributionChannel.AllowsGitHubUpdates
                 ? "Startup update checks contact GitHub without sending monitored addresses or ping history."
                 : "Microsoft Store manages updates; this edition does not check GitHub for updates."));

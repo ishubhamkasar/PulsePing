@@ -161,6 +161,36 @@ internal static partial class Checks
         ("B09 malformed JSON preserves session", () => InvalidImport("{not-json")),
         ("B10 empty host list preserves session", () => InvalidImport("[]")),
         ("B11 null document preserves session", () => InvalidImport("null")),
+        ("oversized valid JSON preserves session", () =>
+            InvalidImport(JsonSerializer.Serialize(Definitions(1)) + new string(' ', 1024 * 1024))),
+        ("legacy UTF-16 BOM host file preserves timing and address types", () =>
+        {
+            using var form = new MainForm();
+            HostDefinition[] expected =
+            [
+                new("localhost", 3, 800, true),
+                new("127.0.0.1", 7, 1200, true),
+                new("::1", 11, 1500, true)
+            ];
+            string json = JsonSerializer.Serialize(expected);
+            string path = Fixture("");
+            File.WriteAllText(path, json, System.Text.Encoding.Unicode);
+            Call(form, "ImportHosts");
+            Assert(Export(form).SequenceEqual(expected) && RecordedMessageBox.Messages.Count == 0,
+                "Legacy host file failed to roundtrip with its original settings.");
+        }),
+        ("wrong JSON field type preserves session", () =>
+            InvalidImport("[{\"Address\":\"localhost\",\"IntervalSeconds\":\"1\",\"TimeoutMs\":900}]")),
+        ("unwritable export preserves prior file and reports error", () =>
+        {
+            using var form = new MainForm();
+            const string original = "previous export";
+            string path = Fixture(original);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Call(form, "ExportHosts");
+            Assert(File.ReadAllText(path) == original && RecordedMessageBox.Messages.Count == 1,
+                "The previous file must survive a failed export and the user must see an error.");
+        }),
         ("B14 invalid address preserves session", () => InvalidImport("[{\"Address\":\"not a host\",\"IntervalSeconds\":1,\"TimeoutMs\":900}]")),
         ("B15 invalid timing preserves session", () => InvalidImport("[{\"Address\":\"localhost\",\"IntervalSeconds\":0,\"TimeoutMs\":900}]")),
         ("B16 mixed valid and invalid import preserves session", () => InvalidImport("[{\"Address\":\"localhost\",\"IntervalSeconds\":1,\"TimeoutMs\":900},null]")),

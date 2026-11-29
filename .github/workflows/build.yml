@@ -41,6 +41,17 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/NetPing.RecoveryChecks/Checks.csproj
 
+      - name: Verify monitoring, ownership, data and layout regressions
+        shell: pwsh
+        run: dotnet run --project tests/PulsePing.RegressionChecks/Checks.csproj
+
+      - name: Verify standalone and Store channel isolation
+        shell: pwsh
+        run: |
+          dotnet run --project tests/PulsePing.StoreChecks/Checks.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone channel checks failed.' }
+          dotnet run --project tests/PulsePing.StoreChecks/Checks.csproj -p:DistributionChannel=Store
+
       - name: Build NetPing and legacy update bridge artifacts
         shell: pwsh
         run: |
