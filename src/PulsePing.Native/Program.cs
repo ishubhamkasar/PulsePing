@@ -166,6 +166,14 @@ internal sealed class PillButton : Button
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         if (TabTint.HasValue && Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), textColor, BackColor);
+        else if (!TabTint.HasValue && Focused && ShowFocusCues && Width > 6 && Height > 6)
+        {
+            // A rounded ring keeps keyboard focus visible without the dotted Win32 rectangle.
+            using var ring = DrawingTools.Rounded(new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), (Height - 3) / 2f);
+            using var pen = new Pen(SystemInformation.HighContrast ? SystemColors.Highlight
+                : DrawingTools.Mix(FillColor, TextColor, .55f), Math.Max(1.5f, DeviceDpi / 64f));
+            e.Graphics.DrawPath(pen, ring);
+        }
     }
 
     private void DrawGlassTab(Graphics graphics, Color tint)
@@ -377,6 +385,7 @@ internal sealed partial class MainForm : Form
         {
             using var pen = new Pen(_theme.Border);
             e.Graphics.DrawLine(pen, 0, _toolbar.Height - 1, _toolbar.Width, _toolbar.Height - 1);
+            DrawFleetSummary(e.Graphics);
         };
 
         _addButton.Click += (_, _) => AddCard(true);
@@ -434,12 +443,59 @@ internal sealed partial class MainForm : Form
     private void LayoutToolbar()
     {
         _toolbar.Height = Dpi(42);
-        int tabsTop = Dpi(12);
-        int tabsHeight = _toolbar.Height - tabsTop - 1;
-        _addButton.SetBounds(Dpi(12), tabsTop, Dpi(88), tabsHeight);
-        _columnsButton.SetBounds(Dpi(102), tabsTop, Dpi(72), tabsHeight);
-        _bulkButton.SetBounds(Dpi(176), tabsTop, Dpi(112), tabsHeight);
-        _menuButton.SetBounds(_toolbar.ClientSize.Width - Dpi(40), Dpi(7), Dpi(30), Dpi(28));
+        int top = Dpi(7);
+        int height = Dpi(28);
+        _addButton.SetBounds(Dpi(12), top, Dpi(98), height);
+        _columnsButton.SetBounds(Dpi(118), top, Dpi(82), height);
+        _bulkButton.SetBounds(Dpi(206), top, Dpi(124), height);
+        _menuButton.SetBounds(_toolbar.ClientSize.Width - Dpi(40), top, Dpi(30), height);
+        _toolbar.Invalidate();
+    }
+
+    // Live fleet health in the toolbar: how many monitors answer, fail or wait.
+    private void DrawFleetSummary(Graphics g)
+    {
+        var statuses = _hosts.All.Select(host => host.Card.Status).Where(status => status.Length != 0).ToArray();
+        if (statuses.Length == 0) return;
+        int up = statuses.Count(status => status == "Online");
+        int down = statuses.Count(status => status == "Offline");
+        int paused = statuses.Count(status => status == "Paused");
+        var parts = new List<(string Text, Color Color)>
+        {
+            ($"{up} up", _theme.Online),
+            ($"{down} down", down > 0 ? _theme.Offline : _theme.Muted)
+        };
+        if (paused > 0) parts.Add(($"{paused} paused", _theme.Muted));
+
+        using var font = Typography.Interface(9f, FontStyle.Bold);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+        int dot = Dpi(7), gap = Dpi(6), spacing = Dpi(14), padding = Dpi(12);
+        int[] widths = parts.Select(part => TextRenderer.MeasureText(g, part.Text, font, Size.Empty, flags).Width).ToArray();
+        int contentWidth = widths.Sum() + parts.Count * (dot + gap) + (parts.Count - 1) * spacing;
+        int right = _menuButton.Left - Dpi(10);
+        int left = right - contentWidth - 2 * padding;
+        if (left < _bulkButton.Right + Dpi(12)) return;
+
+        int top = _menuButton.Top, height = _menuButton.Height;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        bool highContrast = SystemInformation.HighContrast;
+        using (var capsule = DrawingTools.Rounded(new RectangleF(left, top, right - left, height), height / 2f))
+        using (var fill = new SolidBrush(highContrast ? SystemColors.Window : DrawingTools.Mix(_theme.Toolbar, down > 0 ? _theme.Offline : _theme.Online, .07f)))
+        using (var edge = new Pen(highContrast ? SystemColors.WindowText : DrawingTools.Mix(_theme.Toolbar, down > 0 ? _theme.Offline : _theme.Online, .22f)))
+        {
+            g.FillPath(fill, capsule);
+            g.DrawPath(edge, capsule);
+        }
+        int x = left + padding;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            Color color = highContrast ? SystemColors.WindowText : parts[i].Color;
+            using (var mark = new SolidBrush(color))
+                g.FillEllipse(mark, x, top + (height - dot) / 2f, dot, dot);
+            x += dot + gap;
+            TextRenderer.DrawText(g, parts[i].Text, font, new Rectangle(x, top, widths[i] + Dpi(2), height), color, flags);
+            x += widths[i] + spacing;
+        }
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -513,6 +569,7 @@ internal sealed partial class MainForm : Form
         _hosts.Add(card);
         card.ResolveAlias = ResolveMonitorAlias;
         card.SampleAccepted += OnMonitorSample;
+        card.StatusChanged += OnCardStatusChanged;
         card.RemoveRequested += RemoveCard;
         card.PopOutRequested += PopOutCard;
         card.Disposed += CardDisposed;
@@ -536,19 +593,20 @@ internal sealed partial class MainForm : Form
     {
         var host = _hosts.Find(card);
         if (host is null || host.Window is not null || _hostsClosed) return;
-        var popup = new DetachedMonitorWindow
-        {
-            Text = string.IsNullOrWhiteSpace(card.Address) ? "Netping Pro — Monitor" : $"Netping Pro — {card.Address}",
-            StartPosition = FormStartPosition.CenterScreen,
-            AutoScaleDimensions = new SizeF(96, 96),
-            AutoScaleMode = AutoScaleMode.Dpi,
-            ClientSize = new Size(520, 500),
-            MinimumSize = new Size(380, 300),
-            BackColor = _theme.Background,
-            Font = Font,
-            Icon = Icon,
-            ShowInTaskbar = true
-        };
+        var popup = new DetachedMonitorWindow();
+        // Declare sizes in 96-DPI units, then let ResumeLayout apply DPI scaling once.
+        popup.SuspendLayout();
+        popup.Text = string.IsNullOrWhiteSpace(card.Address) ? "Netping Pro — Monitor" : $"Netping Pro — {card.Address}";
+        popup.StartPosition = FormStartPosition.CenterScreen;
+        popup.ClientSize = new Size(520, 500);
+        popup.MinimumSize = new Size(380, 300);
+        popup.BackColor = _theme.Background;
+        popup.Font = Font;
+        popup.Icon = Icon;
+        popup.ShowInTaskbar = true;
+        popup.AutoScaleDimensions = new SizeF(96, 96);
+        popup.AutoScaleMode = AutoScaleMode.Dpi;
+        popup.ResumeLayout(false);
         host.Window = popup;
         _board.Controls.Remove(card);
         card.Parent = popup;
@@ -579,6 +637,8 @@ internal sealed partial class MainForm : Form
         LayoutCards();
     }
 
+    private void OnCardStatusChanged() { if (!_hostsClosed) _toolbar.Invalidate(); }
+
     private void CardDisposed(object? sender, EventArgs e)
     {
         if (sender is MonitorCard card) RemoveOwnedCard(card);
@@ -590,6 +650,7 @@ internal sealed partial class MainForm : Form
         if (host is null) return;
         _hosts.Remove(host);
         card.SampleAccepted -= OnMonitorSample;
+        card.StatusChanged -= OnCardStatusChanged;
         card.ResolveAlias = static input => input;
         card.RemoveRequested -= RemoveCard;
         card.PopOutRequested -= PopOutCard;
@@ -675,12 +736,21 @@ internal sealed partial class MainForm : Form
                 cards[i].SetBounds(left + column * divider + scroll.X, top + row * divider + scroll.Y,
                     (column + 1) * tileWidth / columns - left, (row + 1) * tileHeight / rows - top);
             }
+            // Tiles that fit exactly can leave scrollbars from an earlier layout behind;
+            // recomputing them from the final bounds removes a stray horizontal bar.
+            bool overflow = tileHeight + (rows - 1) * divider > viewportHeight;
+            if (!overflow && (_board.HorizontalScroll.Visible || _board.VerticalScroll.Visible))
+            {
+                _board.AutoScroll = false;
+                _board.AutoScroll = true;
+            }
         }
         finally
         {
             _board.ResumeLayout(true);
             _layingOutCards = false;
             UpdateDashboardScrollBar();
+            _toolbar.Invalidate();
         }
     }
 
@@ -983,10 +1053,10 @@ internal sealed partial class MainForm : Form
         _darkScrollBar.ForeColor = theme.Muted;
         _statusToast.ApplyTheme(theme);
         UpdateDashboardScrollBar();
-        ConfigureButton(_addButton, "+", "Add Host", false);
+        ConfigureButton(_addButton, "+", "Add Host", true);
         ConfigureButton(_columnsButton, "", "Columns", false);
         ConfigureButton(_bulkButton, "", "Start / pause all", false);
-        _addButton.TabTint = _columnsButton.TabTint = _bulkButton.TabTint = theme.Accent;
+        _addButton.TabTint = _columnsButton.TabTint = _bulkButton.TabTint = null;
 
         ConfigureButton(_menuButton, "", "•••", false);
         foreach (var host in _hosts.All)
@@ -1015,10 +1085,9 @@ internal sealed class AboutDialog : Form
 
     public AboutDialog(AppTheme theme, Icon? appIcon)
     {
+        SuspendLayout();
         Text = "About Netping Pro";
         StartPosition = FormStartPosition.CenterParent;
-        AutoScaleDimensions = new SizeF(96f, 96f);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Font = Typography.Interface(10f);
         BackColor = theme.Background;
         ForeColor = theme.Foreground;
@@ -1135,6 +1204,9 @@ internal sealed class AboutDialog : Form
             _mark.Invalidate();
             _creator.Invalidate();
         };
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
 
         void AddSection(string heading, string body)
         {
@@ -1399,6 +1471,43 @@ internal sealed class MonitorCard : Control
     public event Action<MonitorCard>? RemoveRequested;
     public event Action<MonitorCard>? PopOutRequested;
     public string Address => _target;
+    internal string Status => _status;
+    internal event Action? StatusChanged;
+
+    // Status presentation: a tinted header band carries the state, the body stays neutral.
+    private Color StatusColor => _status switch
+    {
+        "Online" => _theme.Online,
+        "Offline" => _theme.Offline,
+        "Waiting" => _theme.Accent,
+        _ => _theme.Muted
+    };
+    private Color HeaderColor => _status switch
+    {
+        "Online" => _theme.OnlineCard,
+        "Offline" => _theme.OfflineCard,
+        _ => _target.Length == 0 ? _theme.Card : DrawingTools.Mix(_theme.Card, StatusColor, .08f)
+    };
+    private Color FooterColor => DrawingTools.Mix(_theme.Card, _theme.Background, .55f);
+    private bool CompactMonitor => LogicalHeight < 216 || LogicalWidth < 260;
+    private int HeaderBottom
+    {
+        get
+        {
+            if (_target.Length == 0) return 0;
+            if (!CompactMonitor) return LogicalHeight < 260 ? 63 : 74;
+            int statusY = StackedFooter ? 58 : LogicalHeight < 145 ? 31 : 40;
+            return statusY + 18;
+        }
+    }
+    private static string StatusLabel(string status) => status switch
+    {
+        "Online" => "ONLINE",
+        "Offline" => "OFFLINE",
+        "Paused" => "PAUSED",
+        "Waiting" => "CHECKING",
+        _ => status.ToUpperInvariant()
+    };
 
     public MonitorCard(AppTheme theme) : this(theme, new NativePingTransport(), new WinFormsMonitorScheduler()) { }
 
@@ -1567,9 +1676,8 @@ internal sealed class MonitorCard : Control
 
     private void UpdateChildSurfaces()
     {
-        Color cardColor = _status == "Online" ? _theme.OnlineCard
-            : _status == "Offline" ? _theme.OfflineCard
-            : _theme.Card;
+        Color footerColor = FooterColor;
+        Color headerColor = HeaderColor;
         Color inputColor = _status == "Online"
             ? DrawingTools.Mix(_theme.Input, _theme.Online, .06f)
             : _status == "Offline"
@@ -1577,20 +1685,22 @@ internal sealed class MonitorCard : Control
                 : _theme.Input;
         _address.BackColor = inputColor;
         UpdateAddressPresentation();
-        _pingButton.BackColor = cardColor;
+        _pingButton.BackColor = footerColor;
         _pauseButton.Visible = !string.IsNullOrWhiteSpace(_target);
         _pauseButton.Glyph = _paused ? "▶" : "Ⅱ";
         _pauseButton.Text = _paused ? "Resume" : "Pause";
         _pauseButtonWidth = _pauseButton.Visible ? MeasurePauseButtonWidth() : 70;
-        _pauseButton.FillColor = DrawingTools.Mix(cardColor, _theme.Accent, .08f);
-        _pauseButton.HoverColor = DrawingTools.Mix(cardColor, _theme.Accent, .16f);
+        _pauseButton.FillColor = DrawingTools.Mix(footerColor, _theme.Accent, .10f);
+        _pauseButton.HoverColor = DrawingTools.Mix(footerColor, _theme.Accent, .18f);
         _pauseButton.TextColor = _theme.Accent;
-        _pauseButton.BackColor = cardColor;
+        _pauseButton.BackColor = footerColor;
         _pauseButton.AccessibleName = _paused ? "Resume monitor" : "Pause monitor";
         _pauseButton.Invalidate();
         foreach (var button in new[] { _removeButton, _popButton, _settingsButton })
         {
-            button.BackColor = cardColor;
+            button.BackColor = headerColor;
+            button.HoverColor = DrawingTools.Mix(headerColor, _theme.Foreground, .08f);
+            button.Invalidate();
         }
         PositionChildren();
     }
@@ -1768,6 +1878,7 @@ internal sealed class MonitorCard : Control
             History.Reset(_target);
         UpdateChildSurfaces();
         Invalidate();
+        StatusChanged?.Invoke();
     }
 
     private void ResetResponseAnimation()
@@ -1782,8 +1893,7 @@ internal sealed class MonitorCard : Control
         var g = e.Graphics;
         bool online = _status == "Online";
         bool offline = _status == "Offline";
-        Color cardColor = online ? _theme.OnlineCard : offline ? _theme.OfflineCard : _theme.Card;
-        using (var surface = new SolidBrush(cardColor))
+        using (var surface = new SolidBrush(StatusStrip ? HeaderColor : _theme.Card))
             g.FillRectangle(surface, e.ClipRectangle);
         g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1795,6 +1905,9 @@ internal sealed class MonitorCard : Control
         }
         Rectangle input = FooterBounds().Address;
         int dividerY = input.Top - 7;
+        DrawHeaderBand(g);
+        using (var footer = new SolidBrush(FooterColor))
+            g.FillRectangle(footer, 0, dividerY, LogicalWidth, LogicalHeight - dividerY + 1);
         using (var divider = new Pen(_theme.Separator))
             g.DrawLine(divider, 0, dividerY, LogicalWidth, dividerY);
         Color inputColor = online
@@ -1802,16 +1915,15 @@ internal sealed class MonitorCard : Control
             : offline
                 ? DrawingTools.Mix(_theme.Input, _theme.Offline, .06f)
                 : _theme.Input;
-        using (var inputPath = DrawingTools.Rounded(input, Math.Min(6, input.Width / 2f)))
+        using (var inputPath = DrawingTools.Rounded(input, Math.Min(8, input.Height / 2f)))
         using (var inputFill = new SolidBrush(inputColor))
         {
             g.FillPath(inputFill, inputPath);
-            if (online || offline || AddressIsAccepted)
-            {
-                Color acceptedColor = online ? _theme.Online : offline ? _theme.Offline : _theme.Accent;
-                using var inputBorder = new Pen(acceptedColor, 1.15f);
-                g.DrawPath(inputBorder, inputPath);
-            }
+            Color edgeColor = online || offline || AddressIsAccepted
+                ? online ? _theme.Online : offline ? _theme.Offline : _theme.Accent
+                : _theme.Border;
+            using var inputBorder = new Pen(edgeColor, online || offline || AddressIsAccepted ? 1.15f : 1f);
+            g.DrawPath(inputBorder, inputPath);
         }
 
         if (AddressIsAccepted && input.Width >= 120)
@@ -1833,9 +1945,89 @@ internal sealed class MonitorCard : Control
             ]);
         }
 
-        if (string.IsNullOrWhiteSpace(_target)) return;
-        if (LogicalHeight < 216 || LogicalWidth < 260) DrawCompactMonitor(g);
+        if (string.IsNullOrWhiteSpace(_target))
+        {
+            DrawEmptyState(g, dividerY);
+            return;
+        }
+        if (CompactMonitor) DrawCompactMonitor(g);
         else DrawMonitor(g);
+    }
+
+    private void DrawHeaderBand(Graphics g)
+    {
+        int bottom = HeaderBottom;
+        if (bottom <= 0) return;
+        Color status = StatusColor;
+        using (var band = new SolidBrush(HeaderColor))
+            g.FillRectangle(band, 0, 0, LogicalWidth, bottom);
+        using (var edge = new Pen(DrawingTools.Mix(HeaderColor, status, .16f)))
+            g.DrawLine(edge, 0, bottom, LogicalWidth, bottom);
+        using var accent = new SolidBrush(status);
+        g.FillRectangle(accent, 0, 0, LogicalWidth, 3);
+    }
+
+    private void DrawEmptyState(Graphics g, int dividerY)
+    {
+        int top = 40, bottom = dividerY - 6;
+        if (bottom - top < 64 || LogicalWidth < 120) return;
+        bool roomy = bottom - top >= 120 && LogicalWidth >= 220;
+        float cx = LogicalWidth / 2f;
+        float cy = top + (bottom - top) / 2f - (roomy ? 20 : 8);
+        for (int ring = 3; ring >= 1; ring--)
+        {
+            float radius = ring * (roomy ? 11 : 8);
+            using var pen = new Pen(Color.FromArgb(28 + 26 * (3 - ring), _theme.Accent), 1.2f);
+            g.DrawEllipse(pen, cx - radius, cy - radius, radius * 2, radius * 2);
+        }
+        using (var core = new SolidBrush(_theme.Accent))
+            g.FillEllipse(core, cx - 4, cy - 4, 8, 8);
+        if (!roomy) return;
+        using var title = PaintRoyal(11.5f, FontStyle.Bold);
+        using var detail = PaintInterface(9f);
+        using var foreground = new SolidBrush(_theme.Foreground);
+        using var muted = new SolidBrush(_theme.Muted);
+        using var center = new StringFormat
+        {
+            Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter
+        };
+        float textTop = cy + 44;
+        g.DrawString("Ready to monitor", title, foreground,
+            new RectangleF(12, textTop, LogicalWidth - 24, 22), center);
+        g.DrawString("Type a hostname or IP address below and press Enter.", detail, muted,
+            new RectangleF(16, textTop + 24, LogicalWidth - 32, Math.Max(1, bottom - textTop - 24)), center);
+    }
+
+    // Returns the pill width; the dot pulses briefly when a response arrives.
+    private float DrawStatusPill(Graphics g, float x, float y, bool rightAligned, float pulse, bool small)
+    {
+        Color color = StatusColor;
+        string text = StatusLabel(_status);
+        using var font = PaintInterface(small ? 7.5f : 8f, FontStyle.Bold);
+        SizeF size = g.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic);
+        float height = small ? 18 : 20, dot = small ? 6 : 7, padding = small ? 7 : 9;
+        float width = padding + dot + 6 + size.Width + padding;
+        if (rightAligned) x -= width;
+        var pill = new RectangleF(x, y, width, height);
+        using (var path = DrawingTools.Rounded(pill, height / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(_theme.Background.GetBrightness() < .45f ? 44 : 30, color)))
+        using (var rim = new Pen(Color.FromArgb(70, color)))
+        {
+            g.FillPath(fill, path);
+            g.DrawPath(rim, path);
+        }
+        float dotX = x + padding, dotY = y + (height - dot) / 2f;
+        if (pulse > 0)
+        {
+            using var glow = new SolidBrush(Color.FromArgb((int)(pulse * 70), color));
+            float grow = pulse * 4;
+            g.FillEllipse(glow, dotX - grow, dotY - grow, dot + 2 * grow, dot + 2 * grow);
+        }
+        using (var mark = new SolidBrush(color))
+            g.FillEllipse(mark, dotX, dotY, dot, dot);
+        using var label = new SolidBrush(DrawingTools.Mix(color, _theme.Foreground, .18f));
+        g.DrawString(text, font, label, dotX + dot + 6, y + (height - size.Height) / 2f - .5f, StringFormat.GenericTypographic);
+        return width;
     }
 
     private void DrawStatusStrip(Graphics g, Color status)
@@ -1867,15 +2059,7 @@ internal sealed class MonitorCard : Control
     private void DrawCompactMonitor(Graphics g)
     {
         using var title = PaintRoyal(LogicalWidth < 155 ? 10.5f : 13f, FontStyle.Bold);
-        using var detail = PaintInterface(9.5f);
         using var foreground = new SolidBrush(_theme.Foreground);
-        using var muted = new SolidBrush(_theme.Muted);
-        using var status = new SolidBrush(_status switch
-        {
-            "Online" => _theme.Online,
-            "Offline" => _theme.Offline,
-            _ => _theme.Muted
-        });
         using var format = new StringFormat
         {
             Trimming = StringTrimming.EllipsisCharacter,
@@ -1891,31 +2075,51 @@ internal sealed class MonitorCard : Control
             new RectangleF(left, titleY, Math.Max(1, LogicalWidth - (narrowPane ? 2 * left : 143)), 23), format);
         float age = (float)(_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds);
         float pulse = MathF.Sin(Math.Clamp(age / .72f, 0, 1) * MathF.PI);
-        if (pulse > 0)
-        {
-            using var glow = new SolidBrush(Color.FromArgb((int)(pulse * 56), status.Color));
-            g.FillEllipse(glow, left - pulse * 3, statusY + 3 - pulse * 3, 7 + pulse * 6, 7 + pulse * 6);
-        }
-        g.FillEllipse(status, left, statusY + 3, 7, 7);
-        g.DrawString(_status, detail, status, left + 12, statusY);
+        DrawStatusPill(g, left - 1, statusY - 2, false, pulse, true);
         DrawMonitorSummary(g, left, summaryY);
-        DrawCompactResponses(g, left, statusY + 20, summaryY - 4, ShowResponseSheen ? Math.Clamp(age / ResponseSheenSeconds, 0, 1) : 1);
+        DrawCompactResponses(g, left, statusY + 22, summaryY - 4, ShowResponseSheen ? Math.Clamp(age / ResponseSheenSeconds, 0, 1) : 1);
     }
 
     private void DrawMonitorSummary(Graphics g, int left, int top)
     {
         string average = _session.Statistics.AverageLatency is double latency ? $"{latency:0} ms" : "—";
-        using var summaryFont = PaintInterface(LogicalWidth < 150 ? 8f : 9.5f);
+        string loss = $"{_session.Statistics.LossPercent:0}%";
+        string interval = $"{_intervalSeconds}s";
+        using var summaryFont = PaintInterface(LogicalWidth < 150 ? 8f : 9f);
+        using var valueFont = PaintInterface(LogicalWidth < 150 ? 8f : 9f, FontStyle.Bold);
+        using var labelFont = PaintInterface(7f, FontStyle.Bold);
         using var muted = new SolidBrush(_theme.Muted);
+        using var value = new SolidBrush(_theme.Foreground);
         using var format = new StringFormat
         {
             Trimming = StringTrimming.EllipsisCharacter,
             FormatFlags = StringFormatFlags.NoWrap
         };
         int summaryWidth = LogicalWidth - 2 * left;
-        string summary = $"{average} avg · {_session.Statistics.LossPercent:0}% loss · {_intervalSeconds}s interval";
-        if (g.MeasureString(summary, summaryFont).Width > summaryWidth)
-            summary = $"{average} · {_session.Statistics.LossPercent:0}% · {_intervalSeconds}s";
+        var parts = new[] { ("AVG", average), ("LOSS", loss), ("EVERY", interval) };
+        var typographic = StringFormat.GenericTypographic;
+        float needed = parts.Sum(part => g.MeasureString(part.Item1, labelFont, PointF.Empty, typographic).Width + 4 +
+            g.MeasureString(part.Item2, valueFont, PointF.Empty, typographic).Width) + 2 * 16;
+        if (needed <= summaryWidth)
+        {
+            float x = left;
+            float baseline = top + 2;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (i > 0)
+                {
+                    using var dot = new SolidBrush(Color.FromArgb(110, _theme.Muted));
+                    g.FillEllipse(dot, x + 6, baseline + 6, 3, 3);
+                    x += 16;
+                }
+                g.DrawString(parts[i].Item1, labelFont, muted, x, baseline + 2.5f, typographic);
+                x += g.MeasureString(parts[i].Item1, labelFont, PointF.Empty, typographic).Width + 4;
+                g.DrawString(parts[i].Item2, valueFont, value, x, baseline, typographic);
+                x += g.MeasureString(parts[i].Item2, valueFont, PointF.Empty, typographic).Width;
+            }
+            return;
+        }
+        string summary = $"{average} · {loss} · {interval}";
         g.DrawString(summary, summaryFont, muted, new RectangleF(left, top, summaryWidth, 17), format);
     }
 
@@ -1940,15 +2144,18 @@ internal sealed class MonitorCard : Control
             var sample = _events[^(index + 1)];
             var bounds = new RectangleF(left, top + index * rowHeight, width, rowHeight);
             Color color = sample.Success ? _theme.Online : _theme.Offline;
-            var highlightBounds = new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height - 1);
-            using var highlight = new SolidBrush(Color.FromArgb(21, color));
-            g.FillRectangle(highlight, highlightBounds);
+            var highlightBounds = new RectangleF(bounds.X, bounds.Y + .5f, bounds.Width, bounds.Height - 2);
+            using (var rowPath = DrawingTools.Rounded(highlightBounds, 4))
+            using (var highlight = new SolidBrush(Color.FromArgb(index == 0 ? 34 : 20, color)))
+                g.FillPath(highlight, rowPath);
+            using (var tick = new SolidBrush(color))
+                g.FillRectangle(tick, highlightBounds.X, highlightBounds.Y + 3, 2, highlightBounds.Height - 6);
             DrawResponseSheen(g, highlightBounds, animation * count - index, color);
             if (showTime)
-                g.DrawString(sample.Time.ToString("HH:mm:ss"), font, muted, bounds.X + 3, bounds.Y);
+                g.DrawString(sample.Time.ToString("HH:mm:ss"), font, muted, bounds.X + 5, bounds.Y);
             using var result = new SolidBrush(DrawingTools.Mix(color, _theme.Foreground, .35f));
-            if (!showTime) bounds.X += 3;
-            bounds.Width -= 3;
+            if (!showTime) bounds.X += 5;
+            bounds.Width -= 4;
             g.DrawString(sample.Success ? $"{sample.Latency} ms" : "Timeout",
                 valueFont, result, bounds, alignment);
         }
@@ -1957,23 +2164,48 @@ internal sealed class MonitorCard : Control
     private void DrawMonitor(Graphics g)
     {
         using var titleFont = PaintRoyal(16f, FontStyle.Bold);
-        using var statusFont = PaintInterface(9.5f, FontStyle.Bold);
         using var foreground = new SolidBrush(_theme.Foreground);
-        Color stateColor = _status == "Online" ? _theme.Online : _status == "Offline" ? _theme.Offline : _theme.Muted;
-        using var state = new SolidBrush(stateColor);
-
         using var titleFormat = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(_target, titleFont, foreground, new RectangleF(22, 14, LogicalWidth - 148, 30), titleFormat);
-        string statusText = _status.ToUpperInvariant();
-        SizeF statusSize = g.MeasureString(statusText, statusFont);
-        float statusY = 48;
-        float statusX = LogicalWidth - 20 - statusSize.Width;
-        g.FillEllipse(state, statusX - 13, statusY + 5, 8, 8);
-        g.DrawString(statusText, statusFont, state, statusX, statusY);
-        float firstY = LogicalHeight < 260 ? 66 : 82;
-        DrawResponseStream(g, firstY, LogicalHeight - 108);
+        bool shortCard = LogicalHeight < 260;
+        g.DrawString(_target, titleFont, foreground, new RectangleF(20, 13, LogicalWidth - 148, 30), titleFormat);
+
+        double age = _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds;
+        float pulse = MathF.Sin(Math.Clamp((float)(age / .72), 0, 1) * MathF.PI);
+        float pillY = shortCard ? 41 : 45;
+        DrawStatusPill(g, 20, pillY, false, pulse, false);
+
+        // Headline readout: the latest response, right-aligned under the card actions.
+        if (_events.Count > 0 && LogicalWidth >= 300)
+        {
+            var latest = _events[^1];
+            using var valueFont = PaintRoyal(15f, FontStyle.Bold);
+            using var unitFont = PaintInterface(8.5f, FontStyle.Bold);
+            using var valueBrush = new SolidBrush(latest.Success ? _theme.Foreground : _theme.Offline);
+            using var unitBrush = new SolidBrush(latest.Success ? _theme.Muted : _theme.Offline);
+            var typographic = StringFormat.GenericTypographic;
+            string number = latest.Success ? latest.Latency.ToString() : "";
+            string unit = latest.Success ? "ms" : "NO REPLY";
+            SizeF unitSize = g.MeasureString(unit, unitFont, PointF.Empty, typographic);
+            SizeF numberSize = g.MeasureString(number, valueFont, PointF.Empty, typographic);
+            float right = LogicalWidth - 22;
+            float baseline = pillY + 18;
+            g.DrawString(unit, unitFont, unitBrush, right - unitSize.Width, baseline - unitSize.Height, typographic);
+            g.DrawString(number, valueFont, valueBrush, right - unitSize.Width - 4 - numberSize.Width,
+                baseline - numberSize.Height + 2, typographic);
+        }
+
+        float firstY = shortCard ? 66 : 82;
+        var chart = ChartBounds();
+        DrawResponseStream(g, firstY, chart.Top - 8);
         DrawChart(g);
-        DrawMonitorSummary(g, 18, FooterBounds().Address.Top - 25);
+        DrawMonitorSummary(g, 20, FooterBounds().Address.Top - 25);
+    }
+
+    private RectangleF ChartBounds()
+    {
+        float bottom = LogicalHeight - 78;
+        float height = LogicalHeight >= 420 ? Math.Min(72, 30 + (LogicalHeight - 420) / 6f) : 26;
+        return new RectangleF(22, bottom - height, LogicalWidth - 44, height);
     }
 
     private void DrawResponseStream(Graphics g, float firstY, float bottomY)
@@ -2115,8 +2347,35 @@ internal sealed class MonitorCard : Control
         long currentMax = samples.TakeLast(capacity).Max() ?? 1;
         long previousMax = samples.Length > 1 ? samples.SkipLast(1).Max() ?? 1 : currentMax;
         float scale = Math.Max(1, previousMax + (currentMax - previousMax) * progress);
-        float left = 24, right = LogicalWidth - 24, top = LogicalHeight - 102, bottom = LogicalHeight - 76;
+        var frame = ChartBounds();
+        float left = frame.Left + 2, right = frame.Right - 2, top = frame.Top + (frame.Height > 30 ? 14 : 3), bottom = frame.Bottom - 2;
         float step = (right - left) / (capacity - 1);
+        if (frame.Height > 30)
+        {
+            // Roomy cards get a framed latency panel with a peak marker and timeout ticks.
+            using (var panel = DrawingTools.Rounded(frame, 8))
+            using (var panelFill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .035f)))
+            using (var panelEdge = new Pen(DrawingTools.Mix(_theme.Card, _theme.Border, .7f)))
+            {
+                g.FillPath(panelFill, panel);
+                g.DrawPath(panelEdge, panel);
+            }
+            using var grid = new Pen(Color.FromArgb(60, _theme.Muted), 1f) { DashPattern = [3f, 4f] };
+            g.DrawLine(grid, left + 6, top, right - 6, top);
+            g.DrawLine(grid, left + 6, (top + bottom) / 2f, right - 6, (top + bottom) / 2f);
+            using var labelFont = PaintInterface(7f, FontStyle.Bold);
+            using var labelBrush = new SolidBrush(_theme.Muted);
+            long? peak = samples.TakeLast(capacity).Max();
+            g.DrawString(peak is long value ? $"LATENCY · PEAK {value} ms" : "LATENCY · NO REPLIES", labelFont, labelBrush, frame.Left + 8, frame.Top + 2,
+                StringFormat.GenericTypographic);
+            using var miss = new SolidBrush(Color.FromArgb(170, _theme.Offline));
+            for (int index = 0; index < samples.Length; index++)
+            {
+                if (samples[index] is not null) continue;
+                float x = right - (samples.Length - 1 - index) * step;
+                if (x >= left) g.FillRectangle(miss, x - 1, bottom - 6, 2, 6);
+            }
+        }
         var saved = g.Save();
         g.SetClip(new RectangleF(left, top - 3, right - left + 3, bottom - top + 6), CombineMode.Intersect);
         using var stroke = new Pen(_theme.Accent, 1.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round };

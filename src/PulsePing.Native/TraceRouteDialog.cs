@@ -21,11 +21,10 @@ internal sealed class TraceRouteDialog : Form
 
     internal TraceRouteDialog(AppTheme theme, Func<string, string> resolve)
     {
+        SuspendLayout();
         _theme = theme;
         Text = "Traceroute";
         StartPosition = FormStartPosition.CenterParent;
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(800, 570);
         MinimumSize = new Size(460, 475);
         BackColor = theme.Background;
@@ -57,6 +56,33 @@ internal sealed class TraceRouteDialog : Form
             if (_runCancellation is { } running) running.Cancel();
             else await RunAsync(resolve(_target.Text.Trim()));
         };
+        StyleChrome(theme);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
+    }
+
+    private void StyleChrome(AppTheme theme)
+    {
+        Font = Typography.Interface(9.5f);
+        ShowIcon = false;
+        _target.Margin = new Padding(3, 4, 8, 8);
+        _run.Margin = new Padding(3, 3, 3, 8);
+        _run.MinimumSize = new Size(110, 30);
+        _status.Margin = new Padding(3, 8, 3, 0);
+        _output.BorderStyle = BorderStyle.FixedSingle;
+        if (SystemInformation.HighContrast) return;
+        _target.BackColor = theme.Input;
+        _target.ForeColor = theme.Foreground;
+        _target.BorderStyle = BorderStyle.FixedSingle;
+        _status.ForeColor = theme.Muted;
+        _run.FlatStyle = FlatStyle.Flat;
+        _run.UseVisualStyleBackColor = false;
+        _run.BackColor = theme.Accent;
+        _run.ForeColor = Color.White;
+        _run.Cursor = Cursors.Hand;
+        _run.FlatAppearance.BorderColor = theme.Accent;
+        _run.FlatAppearance.MouseOverBackColor = theme.AccentHover;
     }
 
     private async Task RunAsync(string host)
