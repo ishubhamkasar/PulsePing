@@ -161,9 +161,38 @@ internal sealed class PillButton : Button
 
         string label = string.IsNullOrWhiteSpace(Glyph) ? Text : $"{Glyph}  {Text}".TrimEnd();
         Color textColor = TabTint.HasValue && SystemInformation.HighContrast ? SystemColors.ControlText : TextColor;
-        TextRenderer.DrawText(e.Graphics, label, Font, ClientRectangle, textColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        bool moreMenu = string.IsNullOrEmpty(Glyph) && Text == "•••";
+        string labelText = moreMenu ? "" : Text;
+        string? iconGlyph = moreMenu ? "\uE712" : Glyph switch
+        {
+            "▶" => "\uE768",
+            "Ⅱ" => "\uE769",
+            "✓" => "\uE73E",
+            "+" => "\uE710",
+            _ => null
+        };
+        if (iconGlyph is not null && CardActionButton.IconFontFamily is string iconFamily)
+        {
+            // Draw the symbol from the Windows icon font, then the label beside it.
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+            using var iconFont = new Font(iconFamily, Font.SizeInPoints * .82f, FontStyle.Regular, GraphicsUnit.Point);
+            Size iconSize = TextRenderer.MeasureText(e.Graphics, iconGlyph, iconFont, Size.Empty, flags);
+            Size textSize = string.IsNullOrEmpty(labelText) ? Size.Empty
+                : TextRenderer.MeasureText(e.Graphics, labelText, Font, Size.Empty, flags);
+            int gap = string.IsNullOrEmpty(labelText) ? 0 : (int)Math.Round(7 * DeviceDpi / 96f);
+            int total = iconSize.Width + gap + textSize.Width;
+            int x = Math.Max(2, (Width - total) / 2);
+            TextRenderer.DrawText(e.Graphics, iconGlyph, iconFont,
+                new Rectangle(x, 0, iconSize.Width, Height), textColor, flags);
+            if (textSize.Width > 0)
+                TextRenderer.DrawText(e.Graphics, labelText, Font,
+                    new Rectangle(x + iconSize.Width + gap, 0, Math.Max(1, Width - x - iconSize.Width - gap - 2), Height),
+                    textColor, flags | TextFormatFlags.EndEllipsis);
+        }
+        else
+            TextRenderer.DrawText(e.Graphics, label, Font, ClientRectangle, textColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         if (TabTint.HasValue && Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), textColor, BackColor);
         else if (!TabTint.HasValue && Focused && ShowFocusCues && Width > 6 && Height > 6)
@@ -267,6 +296,19 @@ internal sealed class CardActionButton : Control
         AccessibleRole = AccessibleRole.PushButton;
     }
 
+    internal static readonly string? IconFontFamily = FindIconFont();
+    private static string? FindIconFont()
+    {
+        try
+        {
+            using var installed = new System.Drawing.Text.InstalledFontCollection();
+            var names = installed.Families.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return names.Contains("Segoe Fluent Icons") ? "Segoe Fluent Icons"
+                : names.Contains("Segoe MDL2 Assets") ? "Segoe MDL2 Assets" : null;
+        }
+        catch { return null; }
+    }
+
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
 
@@ -277,11 +319,37 @@ internal sealed class CardActionButton : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (_hovered || IsActive)
         {
-            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, (Width * 96f / DeviceDpi) - 2, (Height * 96f / DeviceDpi) - 2), 8);
+            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, (Width * 96f / DeviceDpi) - 2, (Height * 96f / DeviceDpi) - 2), 6);
             using var hoverBrush = new SolidBrush(IsActive
                 ? DrawingTools.Mix(BackColor, ActiveColor, .14f)
-                : HoverColor);
+                : _hovered && Kind == CardActionKind.Close && IconFontFamily is not null
+                    ? DrawingTools.Mix(BackColor, Color.FromArgb(0xD1, 0x34, 0x38), .14f)
+                    : HoverColor);
             e.Graphics.FillPath(hoverBrush, hoverPath);
+        }
+
+        // Prefer the Windows icon font so these match the rest of Windows 11.
+        if (IconFontFamily is string family)
+        {
+            bool close = Kind == CardActionKind.Close;
+            Color glyphColor = IsActive ? ActiveColor
+                : _hovered && close ? Color.FromArgb(0xD1, 0x34, 0x38)
+                : _hovered ? DrawingTools.Mix(IconColor, ActiveColor, .45f)
+                : IconColor;
+            string glyph = Kind switch
+            {
+                CardActionKind.Close => "\uE8BB",
+                CardActionKind.PopOut => "\uE8A7",
+                CardActionKind.Pin => "\uE718",
+                _ => "\uE713"
+            };
+            e.Graphics.ResetTransform();
+            float size = (close ? 11f : 14f) * DeviceDpi / 96f;
+            using var iconFont = new Font(family, size, GraphicsUnit.Pixel);
+            TextRenderer.DrawText(e.Graphics, glyph, iconFont, ClientRectangle, glyphColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            return;
         }
 
         float cx = (Width * 96f / DeviceDpi) / 2f, cy = (Height * 96f / DeviceDpi) / 2f;
