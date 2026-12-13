@@ -1,6 +1,6 @@
-# Contributing to PulsePing
+# Contributing to NetPing
 
-Thank you for helping improve PulsePing.
+Thank you for helping improve NetPing.
 
 ## Before contributing
 
@@ -11,17 +11,21 @@ Thank you for helping improve PulsePing.
 
 ## Build and validation
 
+See [development and regression testing](docs/development.md) for the SDK baseline,
+the default validation suite and separately invoked known-defect checks. The
+[proposed v1.0.5 plan](docs/v1.0.5-plan.md) records stabilization acceptance criteria.
+
 Run:
 
 ```powershell
 pwsh ./scripts/Build-Release.ps1
 ```
 
-Confirm that `artifacts/PulsePing1.0.exe` starts successfully and that existing monitoring behavior still works.
+Confirm that `artifacts/standalone/<run-id>/NetPing.exe` starts successfully and that existing monitoring behavior still works.
 
 ## Project boundaries
 
-PulsePing accepts only targets explicitly entered by the user. Contributions must not add IP-range scanning, subnet discovery, automatic address enumeration, covert telemetry, credential collection, or security-control bypasses.
+NetPing accepts only targets explicitly entered by the user. Contributions must not add IP-range scanning, subnet discovery, automatic address enumeration, covert telemetry, credential collection, or security-control bypasses.
 
 ## License
 

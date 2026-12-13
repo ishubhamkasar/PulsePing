@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This policy defines how official PulsePing binaries are built, reviewed, approved, and signed. PulsePing is applying for **free code signing provided by SignPath.io, certificate by SignPath Foundation**. Project acceptance is pending; until then, all published Windows binaries are explicitly identified as unsigned.
+This policy defines how official NetPing binaries are built, reviewed, approved, and signed. NetPing is applying for **free code signing provided by SignPath.io, certificate by SignPath Foundation**. Project acceptance is pending; until then, all published Windows binaries are explicitly identified as unsigned.
 
 ## Source and licensing
 
@@ -29,11 +29,13 @@ This policy defines how official PulsePing binaries are built, reviewed, approve
 
 ## Privacy and external communication
 
-PulsePing has no telemetry, analytics, advertising, account system, silent update agent, or maintainer-controlled backend. It sends ICMP echo requests only to targets explicitly entered by the user after monitoring starts. A background update check on every application launch, or a user-requested manual check, sends the installed application version to the official GitHub Releases API over HTTPS, but never sends monitored targets, ping history, or imported host data. PulsePing does not scan IP ranges, discover subnets, enumerate addresses, or download updates without the user approving the download. In-app downloads come from the official release assets and are verified against GitHub's SHA-256 digest. Installation requires a separate confirmation, checks the application identity/version and checksum again, replaces the executable with rollback protection, and restarts PulsePing. Checksum verification is an integrity check, not a substitute for code signing.
+NetPing has no telemetry, analytics, advertising, account system, silent update agent, or maintainer-controlled backend. It sends ICMP echo requests only to targets explicitly selected by the user after monitoring starts. The standalone edition checks the official GitHub Releases API on launch or on a manual request, sending its installed version but never monitored targets, ping history or imported host data. Downloads require user approval and are checked against GitHub's SHA-256 digest. Installation requires separate confirmation and repeats identity, version and checksum checks. Replacement retains the original until the exact replacement process acknowledges a responsive main window through a current-user-only named pipe. Early exit, timeout or launch failure triggers safe recovery; an unrecoverable lock retains the backup and reports its location. Checksum verification is not code signing.
+
+The Microsoft Store edition disables GitHub update checks, downloads and executable self-replacement; Microsoft Store manages updates. Neither edition scans IP ranges or discovers devices.
 
 ## Key protection
 
-No signing private key is stored in this repository, its GitHub secrets, developer machines, or build artifacts. Signing keys remain under the signing service's control.
+Production signing keys remain under the signing service's control and are never stored in this repository, GitHub secrets or build artifacts. Explicitly approved local development tests may use a short-lived self-signed certificate for isolated test copies. Its temporary private key is deleted after signing, and its trust entry is removed after testing. These copies must never be uploaded as official releases.
 
 ## Release identification
 

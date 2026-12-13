@@ -1,9 +1,8 @@
-// PulsePing - native Windows ICMP monitor
+// Netping Pro - native Windows ICMP monitor
 // Copyright (C) 2026 Shubham Kasar
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Drawing.Drawing2D;
-using System.Net.NetworkInformation;
 using System.ComponentModel;
 using System.Text.Json;
 
@@ -15,8 +14,24 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 1 && args[0] == "--apply-update") { UpdateInstaller.Run(); return; }
-        Application.Run(new MainForm());
+        if (args.Length == 1 && args[0] == "--apply-update")
+        {
+            if (DistributionChannel.AllowsGitHubUpdates) UpdateInstaller.Run();
+            return;
+        }
+        using var form = new MainForm();
+        using var readiness = new System.Windows.Forms.Timer { Interval = 3000 };
+        if (DistributionChannel.AllowsGitHubUpdates && args.Length == 3 && args[0] == "--update-ready")
+        {
+            // A UI-thread tick after Shown proves the message loop is responsive.
+            form.Shown += (_, _) => readiness.Start();
+            readiness.Tick += async (_, _) =>
+            {
+                readiness.Stop();
+                await UpdateReadiness.SignalAsync(args[1], args[2]);
+            };
+        }
+        Application.Run(form);
     }
 }
 
@@ -34,8 +49,7 @@ internal sealed record AppTheme(
     Color OnlineCard,
     Color Offline,
     Color OfflineCard,
-    Color Separator,
-    Color Network);
+    Color Separator);
 
 internal static class Themes
 {
@@ -44,10 +58,10 @@ internal static class Themes
         Color.FromArgb(251, 252, 255), Color.White,
         Color.FromArgb(12, 25, 43), Color.FromArgb(102, 117, 139),
         Color.FromArgb(203, 216, 235), Color.FromArgb(10, 132, 255),
-        Color.FromArgb(0, 112, 224), Color.FromArgb(15, 169, 104),
-        Color.FromArgb(221, 248, 235), Color.FromArgb(229, 72, 93),
-        Color.FromArgb(253, 232, 236),
-        Color.FromArgb(220, 230, 243), Color.FromArgb(93, 190, 245));
+        Color.FromArgb(0, 112, 224), Color.FromArgb(10, 135, 84),
+        Color.FromArgb(211, 243, 227), Color.FromArgb(194, 52, 73),
+        Color.FromArgb(250, 222, 228),
+        Color.FromArgb(220, 230, 243));
 
     public static readonly AppTheme Dark = new(
         Color.FromArgb(10, 14, 22), Color.FromArgb(18, 24, 35),
@@ -57,7 +71,7 @@ internal static class Themes
         Color.FromArgb(112, 165, 255), Color.FromArgb(52, 227, 154),
         Color.FromArgb(11, 48, 37), Color.FromArgb(255, 98, 116),
         Color.FromArgb(58, 21, 29),
-        Color.FromArgb(42, 55, 74), Color.FromArgb(85, 214, 255));
+        Color.FromArgb(42, 55, 74));
 }
 
 internal static class Typography
@@ -109,6 +123,7 @@ internal sealed class PillButton : Button
     public Color TextColor { get; set; } = Color.Black;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Glyph { get; set; } = "";
+    internal Color? TabTint;
 
     public PillButton()
     {
@@ -131,21 +146,63 @@ internal sealed class PillButton : Button
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         var rect = new RectangleF(1, 1, Width - 2, Height - 2);
-        using var path = DrawingTools.Rounded(rect, Height / 2f);
-        using var brush = new SolidBrush(_hovered ? HoverColor : FillColor);
-        e.Graphics.FillPath(brush, path);
-        using var border = new Pen(DrawingTools.Mix(FillColor, TextColor, .12f));
-        e.Graphics.DrawPath(border, path);
+        if (TabTint is Color tint && Width > 4 && Height > 4)
+        {
+            DrawGlassTab(e.Graphics, tint);
+        }
+        else
+        {
+            using var path = DrawingTools.Rounded(rect, Height / 2f);
+            using var brush = new SolidBrush(_hovered ? HoverColor : FillColor);
+            e.Graphics.FillPath(brush, path);
+            using var border = new Pen(DrawingTools.Mix(FillColor, TextColor, .12f));
+            e.Graphics.DrawPath(border, path);
+        }
 
         string label = string.IsNullOrWhiteSpace(Glyph) ? Text : $"{Glyph}  {Text}".TrimEnd();
-        TextRenderer.DrawText(e.Graphics, label, Font, ClientRectangle, TextColor,
+        Color textColor = TabTint.HasValue && SystemInformation.HighContrast ? SystemColors.ControlText : TextColor;
+        TextRenderer.DrawText(e.Graphics, label, Font, ClientRectangle, textColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        if (TabTint.HasValue && Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), textColor, BackColor);
+    }
+
+    private void DrawGlassTab(Graphics graphics, Color tint)
+    {
+        float right = Width - 1f;
+        float bottom = Height - 1f;
+        float corner = Math.Min(8f * DeviceDpi / 96f, Math.Min((right - 1) / 2f, bottom - 1));
+        using var outline = new GraphicsPath();
+        outline.AddLine(1, bottom, 1, 1 + corner);
+        outline.AddArc(1, 1, 2 * corner, 2 * corner, 180, 90);
+        outline.AddArc(right - 2 * corner, 1, 2 * corner, 2 * corner, 270, 90);
+        outline.AddLine(right, 1 + corner, right, bottom);
+
+        bool highContrast = SystemInformation.HighContrast;
+        bool dark = BackColor.GetBrightness() < .45f;
+        Color baseTint = DrawingTools.Mix(BackColor, tint, _hovered ? .22f : .10f);
+        Color highlight = DrawingTools.Mix(baseTint, Color.White, dark ? .15f : .75f);
+        using var glass = new LinearGradientBrush(ClientRectangle,
+            highContrast ? SystemColors.ButtonFace : highlight,
+            highContrast ? SystemColors.ButtonFace : baseTint, LinearGradientMode.Vertical);
+        if (!highContrast)
+        {
+            glass.InterpolationColors = new ColorBlend
+            {
+                Positions = [0f, .28f, .68f, 1f],
+                Colors = [highlight, baseTint, DrawingTools.Mix(baseTint, tint, .045f), BackColor]
+            };
+        }
+        graphics.FillPath(glass, outline);
+        using var rim = new Pen(highContrast ? SystemColors.ControlText : DrawingTools.Mix(baseTint, tint, _hovered ? .46f : .24f));
+        graphics.DrawPath(rim, outline);
     }
 }
 
 internal sealed class BrandMark : Control
 {
+    private readonly Image? _logo;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color Accent { get; set; } = Color.DodgerBlue;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -153,6 +210,8 @@ internal sealed class BrandMark : Control
 
     public BrandMark()
     {
+        using var source = typeof(BrandMark).Assembly.GetManifestResourceStream("NetPing.AppLogo.png");
+        if (source is not null) { using var image = Image.FromStream(source); _logo = new Bitmap(image); }
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
@@ -160,28 +219,16 @@ internal sealed class BrandMark : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(1, 1, Width - 3, Height - 3);
-        using var path = DrawingTools.Rounded(rect, 9);
-        using var fill = new SolidBrush(Accent);
-        e.Graphics.FillPath(fill, path);
-        using var pulse = new Pen(Color.White, 1.8f)
-        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        float y = Height / 2f;
-        PointF[] points =
-        [
-            new(7f, y), new(11f, y), new(14f, y - 5), new(18f, y + 5),
-            new(22f, y - 2), new(25f, y), new(Width - 7f, y)
-        ];
-        e.Graphics.DrawLines(pulse, points);
+        if (_logo is null) return;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        int size = Math.Min(Width, Height);
+        e.Graphics.DrawImage(_logo, (Width - size) / 2, (Height - size) / 2, size, size);
+    }
 
-        // A restrained packet highlight travels across the pulse trace.
-        float packetX = 7f + (Width - 14f) * AnimationPhase;
-        float packetY = y + MathF.Sin(AnimationPhase * MathF.PI * 2f) * 1.5f;
-        using var glow = new SolidBrush(Color.FromArgb(55, Color.White));
-        using var packet = new SolidBrush(Color.White);
-        e.Graphics.FillEllipse(glow, packetX - 5, packetY - 5, 10, 10);
-        e.Graphics.FillEllipse(packet, packetX - 2, packetY - 2, 4, 4);
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _logo?.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -218,17 +265,21 @@ internal sealed class CardActionButton : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(BackColor);
+        e.Graphics.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (_hovered || IsActive)
         {
-            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), 8);
+            using var hoverPath = DrawingTools.Rounded(new RectangleF(1, 1, (Width * 96f / DeviceDpi) - 2, (Height * 96f / DeviceDpi) - 2), 8);
             using var hoverBrush = new SolidBrush(IsActive
                 ? DrawingTools.Mix(BackColor, ActiveColor, .14f)
                 : HoverColor);
             e.Graphics.FillPath(hoverBrush, hoverPath);
         }
 
-        float cx = Width / 2f, cy = Height / 2f;
+        float cx = (Width * 96f / DeviceDpi) / 2f, cy = (Height * 96f / DeviceDpi) / 2f;
+        e.Graphics.TranslateTransform(cx, cy);
+        e.Graphics.ScaleTransform(.84f, .84f);
+        e.Graphics.TranslateTransform(-cx, -cy);
         using var pen = new Pen(IsActive ? ActiveColor : IconColor, 1.65f)
         { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         if (Kind == CardActionKind.Close)
@@ -275,32 +326,52 @@ internal sealed class CanvasPanel : Panel
     }
 }
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
+    private const int StartupWidth = 760;
+    private const int StartupHeight = 352;
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute,
         ref int value, int valueSize);
 
-    private readonly CanvasPanel _toolbar = new() { Dock = DockStyle.Top, Height = 52 };
-    private readonly CanvasPanel _board = new() { Dock = DockStyle.Fill, AutoScroll = false };
-    private readonly List<MonitorCard> _cards = [];
+    private readonly CanvasPanel _toolbar = new() { Dock = DockStyle.Top, Height = 42 };
+    private readonly Panel _dashboardViewport = new() { Dock = DockStyle.Fill };
+    private readonly CanvasPanel _board = new() { Dock = DockStyle.Fill, AutoScroll = true };
+    private readonly DashboardScrollBar _darkScrollBar;
+    private readonly HostStatusToast _statusToast = new();
+    private bool _layingOutCards;
+    private readonly HostRegistry _hosts = new();
+    // Layout projection only; ownership never depends on docking.
+    private List<MonitorCard> _cards => _hosts.All.Where(h => h.Window is null).Select(h => h.Card).ToList();
+    private bool _hostsClosed;
     private readonly PillButton _addButton = new();
+    private readonly PillButton _columnsButton = new();
+    private readonly PillButton _bulkButton = new();
     private readonly PillButton _menuButton = new();
+    private ContextMenuStrip? _dashboardMenu;
+    private ContextMenuStrip? _columnMenu;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private AppTheme _theme = Themes.Light;
     private int _layoutColumns = 2;
+    private bool _sideBySide;
     private bool _updateCheckRunning;
 
     public MainForm()
     {
-        Text = "PulsePing";
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = "Netping Pro";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1180, 600);
-        MinimumSize = new Size(780, 420);
+        ClientSize = new Size(StartupWidth, StartupHeight);
+        MinimumSize = new Size(420, 330);
         Font = Typography.Interface(9.5f);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        Controls.Add(_board);
+        _darkScrollBar = new DashboardScrollBar(_board);
+        _dashboardViewport.Controls.Add(_board);
+        _dashboardViewport.Controls.Add(_darkScrollBar);
+        _darkScrollBar.BringToFront();
+        Controls.Add(_dashboardViewport);
         Controls.Add(_toolbar);
         _toolbar.Paint += (_, e) =>
         {
@@ -308,21 +379,25 @@ internal sealed class MainForm : Form
             e.Graphics.DrawLine(pen, 0, _toolbar.Height - 1, _toolbar.Width, _toolbar.Height - 1);
         };
 
-        ConfigureButton(_addButton, "+", "Add Host", false);
-        _addButton.SetBounds(14, 8, 122, 36);
         _addButton.Click += (_, _) => AddCard(true);
         _toolbar.Controls.Add(_addButton);
 
-        ConfigureButton(_menuButton, "", "•••", false);
+        _columnsButton.Click += ShowColumnMenu;
+        _toolbar.Controls.Add(_columnsButton);
+        _bulkButton.AccessibleDescription = "Starts configured hosts or pauses active monitors. Shortcut F5.";
+        _bulkButton.Click += (_, _) => ToggleAllMonitors();
+        _toolbar.Controls.Add(_bulkButton);
         _menuButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _menuButton.SetBounds(ClientSize.Width - 52, 8, 40, 36);
         _menuButton.Click += ShowMenu;
         _toolbar.Controls.Add(_menuButton);
+        LayoutToolbar();
 
         _board.Resize += (_, _) => LayoutCards();
+        _board.Scroll += (_, _) => _darkScrollBar.Invalidate();
+        _board.Layout += (_, _) => UpdateDashboardScrollBar();
         Resize += (_, _) =>
         {
-            _menuButton.Left = _toolbar.ClientSize.Width - _menuButton.Width - 10;
+            _menuButton.Left = _toolbar.ClientSize.Width - _menuButton.Width - Dpi(10);
             LayoutCards();
         };
 
@@ -331,14 +406,47 @@ internal sealed class MainForm : Form
         AddCard(false);
         Shown += async (_, _) =>
         {
+            LayoutToolbar();
             LayoutCards();
+            ReadLibrary();
             await CheckForUpdatesAsync(showNoUpdateMessage: false);
         };
+        FormClosing += FinishLoggingOnClose;
         FormClosed += (_, _) =>
         {
             _lifetimeCancellation.Cancel();
             _lifetimeCancellation.Dispose();
         };
+    }
+
+    private int Dpi(int logical) => (int)Math.Round(logical * DeviceDpi / 96d);
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        MinimumSize = new Size(Dpi(420), Dpi(330));
+        Size workArea = Screen.FromControl(this).WorkingArea.Size;
+        ClientSize = new Size(
+            Math.Min(Dpi(StartupWidth), Math.Max(1, workArea.Width - (Width - ClientSize.Width))),
+            Math.Min(Dpi(StartupHeight), Math.Max(1, workArea.Height - (Height - ClientSize.Height))));
+    }
+
+    private void LayoutToolbar()
+    {
+        _toolbar.Height = Dpi(42);
+        int tabsTop = Dpi(12);
+        int tabsHeight = _toolbar.Height - tabsTop - 1;
+        _addButton.SetBounds(Dpi(12), tabsTop, Dpi(88), tabsHeight);
+        _columnsButton.SetBounds(Dpi(102), tabsTop, Dpi(72), tabsHeight);
+        _bulkButton.SetBounds(Dpi(176), tabsTop, Dpi(112), tabsHeight);
+        _menuButton.SetBounds(_toolbar.ClientSize.Width - Dpi(40), Dpi(7), Dpi(30), Dpi(28));
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        LayoutToolbar();
+        LayoutCards();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -348,18 +456,21 @@ internal sealed class MainForm : Form
     }
 
     private void ApplyTitleBarTheme()
+        => ApplyTitleBarTheme(this);
+
+    private void ApplyTitleBarTheme(Form window)
     {
-        if (!IsHandleCreated) return;
+        if (!window.IsHandleCreated) return;
         bool dark = ReferenceEquals(_theme, Themes.Dark);
         int enabled = dark ? 1 : 0;
         int captionColor = ColorTranslator.ToWin32(dark ? _theme.Toolbar : Color.White);
         int captionTextColor = ColorTranslator.ToWin32(dark ? _theme.Foreground : Color.FromArgb(12, 25, 43));
         try
         {
-            if (DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int)) != 0)
-                DwmSetWindowAttribute(Handle, 19, ref enabled, sizeof(int));
-            DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
-            DwmSetWindowAttribute(Handle, 36, ref captionTextColor, sizeof(int));
+            if (DwmSetWindowAttribute(window.Handle, 20, ref enabled, sizeof(int)) != 0)
+                DwmSetWindowAttribute(window.Handle, 19, ref enabled, sizeof(int));
+            DwmSetWindowAttribute(window.Handle, 35, ref captionColor, sizeof(int));
+            DwmSetWindowAttribute(window.Handle, 36, ref captionTextColor, sizeof(int));
         }
         catch { }
     }
@@ -377,71 +488,60 @@ internal sealed class MainForm : Form
 
     private void AddCard(bool focus, HostDefinition? definition = null)
     {
+        if (focus && _hosts.All.Length >= 64)
+        {
+            MessageBox.Show(this, "The dashboard can hold up to 64 monitors.", "Add Host",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         var card = new MonitorCard(_theme);
-        card.RemoveRequested += RemoveCard;
-        card.PopOutRequested += PopOutCard;
+        RegisterCard(card);
         if (definition is not null) card.LoadDefinition(definition);
-        _cards.Add(card);
-        _board.Controls.Add(card);
-        ResizeWindowForCards();
         LayoutCards();
-        if (focus) card.FocusAddress();
+        if (focus)
+        {
+            _board.ScrollControlIntoView(card);
+            _darkScrollBar.Invalidate();
+            card.FocusAddress();
+        }
     }
 
-    private void ResizeWindowForCards()
+    internal void RegisterCard(MonitorCard card)
     {
-        if (_cards.Count == 0) return;
-        const int gap = 12;
-        const int minimumCardWidth = 320;
-        const int minimumCardHeight = 260;
-
-        Rectangle workArea = Screen.FromControl(this).WorkingArea;
-        int chromeWidth = Math.Max(0, Width - ClientSize.Width);
-        int chromeHeight = Math.Max(0, Height - ClientSize.Height);
-        int maxClientWidth = Math.Max(MinimumSize.Width - chromeWidth, workArea.Width - chromeWidth - 20);
-        int maxClientHeight = Math.Max(MinimumSize.Height - chromeHeight, workArea.Height - chromeHeight - 20);
-        int maximumRows = Math.Max(1,
-            (maxClientHeight - _toolbar.Height - gap) / (minimumCardHeight + gap));
-
-        _layoutColumns = Math.Max(2, (int)Math.Ceiling(_cards.Count / (double)maximumRows));
-        int rows = (int)Math.Ceiling(_cards.Count / (double)_layoutColumns);
-        int desiredClientWidth = gap + _layoutColumns * (minimumCardWidth + gap);
-        int desiredClientHeight = _toolbar.Height + gap + rows * (minimumCardHeight + gap);
-
-        if (WindowState != FormWindowState.Normal) return;
-        ClientSize = new Size(
-            Math.Min(maxClientWidth, Math.Max(1180, desiredClientWidth)),
-            Math.Min(maxClientHeight, Math.Max(600, desiredClientHeight)));
-
-        int right = Left + Width;
-        int bottom = Top + Height;
-        int adjustedLeft = right > workArea.Right ? Math.Max(workArea.Left, workArea.Right - Width) : Left;
-        int adjustedTop = bottom > workArea.Bottom ? Math.Max(workArea.Top, workArea.Bottom - Height) : Top;
-        Location = new Point(adjustedLeft, adjustedTop);
+        _hosts.VerifyAccess();
+        if (_hostsClosed) throw new ObjectDisposedException(nameof(MainForm));
+        _hosts.Add(card);
+        card.ResolveAlias = ResolveMonitorAlias;
+        card.SampleAccepted += OnMonitorSample;
+        card.RemoveRequested += RemoveCard;
+        card.PopOutRequested += PopOutCard;
+        card.Disposed += CardDisposed;
+        card.SetTheme(_theme);
+        _board.Controls.Add(card);
     }
 
     private void RemoveCard(MonitorCard card)
     {
-        if (_cards.Count <= 2)
+        if (_hosts.Find(card) is null) return;
+        if (_hosts.All.Length <= 2)
         {
             card.ClearMonitor();
             return;
         }
-        _cards.Remove(card);
-        _board.Controls.Remove(card);
-        card.Dispose();
-        ResizeWindowForCards();
+        RemoveOwnedCard(card);
         LayoutCards();
     }
 
     private void PopOutCard(MonitorCard card)
     {
-        int originalIndex = _cards.IndexOf(card);
-        if (originalIndex < 0) return;
-        var popup = new Form
+        var host = _hosts.Find(card);
+        if (host is null || host.Window is not null || _hostsClosed) return;
+        var popup = new DetachedMonitorWindow
         {
-            Text = string.IsNullOrWhiteSpace(card.Address) ? "PulsePing — Monitor" : $"PulsePing — {card.Address}",
+            Text = string.IsNullOrWhiteSpace(card.Address) ? "Netping Pro — Monitor" : $"Netping Pro — {card.Address}",
             StartPosition = FormStartPosition.CenterScreen,
+            AutoScaleDimensions = new SizeF(96, 96),
+            AutoScaleMode = AutoScaleMode.Dpi,
             ClientSize = new Size(520, 500),
             MinimumSize = new Size(380, 300),
             BackColor = _theme.Background,
@@ -449,62 +549,244 @@ internal sealed class MainForm : Form
             Icon = Icon,
             ShowInTaskbar = true
         };
-        _cards.Remove(card);
+        host.Window = popup;
         _board.Controls.Remove(card);
         card.Parent = popup;
         card.Dock = DockStyle.Fill;
         card.Margin = new Padding(12);
         card.SetDetached(true);
-        popup.FormClosing += (_, _) =>
-        {
-            popup.TopMost = false;
-            card.SetDetached(false);
-            card.Dock = DockStyle.None;
-            popup.Controls.Remove(card);
-            _board.Controls.Add(card);
-            if (!_cards.Contains(card)) _cards.Insert(Math.Min(originalIndex, _cards.Count), card);
-            ResizeWindowForCards();
-            LayoutCards();
-        };
+        popup.ReturnToDashboard = () => ReattachCard(card);
+        popup.RefreshTitleBar = () => ApplyTitleBarTheme(popup);
         popup.Controls.Add(card);
         popup.Show();
         popup.Activate();
-        ResizeWindowForCards();
         LayoutCards();
+    }
+
+    private void ReattachCard(MonitorCard card)
+    {
+        var host = _hosts.Find(card);
+        if (host?.Window is not { } popup) return;
+        popup.ReturnToDashboard = null;
+        popup.RefreshTitleBar = null;
+        host.Window = null;
+        popup.TopMost = false;
+        popup.Controls.Remove(card);
+        card.Dock = DockStyle.None;
+        card.SetDetached(false);
+        card.SetTheme(_theme);
+        _board.Controls.Add(card);
+        LayoutCards();
+    }
+
+    private void CardDisposed(object? sender, EventArgs e)
+    {
+        if (sender is MonitorCard card) RemoveOwnedCard(card);
+    }
+
+    private void RemoveOwnedCard(MonitorCard card)
+    {
+        var host = _hosts.Find(card);
+        if (host is null) return;
+        _hosts.Remove(host);
+        card.SampleAccepted -= OnMonitorSample;
+        card.ResolveAlias = static input => input;
+        card.RemoveRequested -= RemoveCard;
+        card.PopOutRequested -= PopOutCard;
+        card.Disposed -= CardDisposed;
+        if (host.Window is { } popup)
+        {
+            host.Window = null;
+            popup.ReturnToDashboard = null;
+            popup.RefreshTitleBar = null;
+            popup.Controls.Remove(card);
+            popup.Dispose();
+        }
+        _board.Controls.Remove(card);
+        card.Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_hostsClosed)
+        {
+            _hosts.VerifyAccess();
+            _hostsClosed = true;
+            _toolsLifetime.Cancel();
+            _toolsLifetime.Dispose();
+            _probeLog?.Stop();
+            _alertPopup.Dispose();
+            _statusToast.Dispose();
+            _dashboardMenu?.Dispose();
+            _columnMenu?.Dispose();
+            foreach (var host in _hosts.All) RemoveOwnedCard(host.Card);
+        }
+        base.Dispose(disposing);
     }
 
     private void LayoutCards()
     {
-        if (_board.ClientSize.Width < 20 || _cards.Count == 0) return;
-        const int gap = 12;
-        int visibleWidth = _board.ClientSize.Width;
-        int supportedColumns = Math.Max(1, (visibleWidth - gap) / (300 + gap));
-        int columns = Math.Min(Math.Min(_layoutColumns, _cards.Count), supportedColumns);
-        int rows = (int)Math.Ceiling(_cards.Count / (double)columns);
-        int width = Math.Max(300, (visibleWidth - gap * (columns + 1)) / columns);
-        int availableHeight = _board.ClientSize.Height - gap * (rows + 1);
-        int height = Math.Max(260, availableHeight / Math.Max(1, rows));
-        for (int i = 0; i < _cards.Count; i++)
+        if (_layingOutCards) return;
+        _layingOutCards = true;
+        _board.SuspendLayout();
+        try
         {
-            int row = i / columns;
-            int column = i % columns;
-            _cards[i].SetBounds(gap + column * (width + gap), gap + row * (height + gap), width, height);
+            var cards = _cards;
+            if (cards.Count == 0)
+            {
+                if (!_sideBySide) _board.AutoScrollMinSize = Size.Empty;
+                return;
+            }
+            if (_board.ClientSize.Width < 20) return;
+
+            int divider = Dpi(1);
+            int minimumWidth = Dpi(320);
+            int minimumHeight = Dpi(MonitorCard.MinimumDashboardHeight);
+            if (_sideBySide)
+            {
+                LayoutSideBySide(cards, divider);
+                return;
+            }
+            int scrollbar = SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+            int viewportWidth = _board.ClientSize.Width + (_board.VerticalScroll.Visible ? scrollbar : 0);
+            int viewportHeight = _dashboardViewport.ClientSize.Height;
+
+            int ColumnsFor(int width) => Math.Min(Math.Min(_layoutColumns, cards.Count),
+                Math.Max(1, (width + divider) / (minimumWidth + divider)));
+            int columns = ColumnsFor(viewportWidth);
+            int rows = (cards.Count + columns - 1) / columns;
+            if (rows * minimumHeight + (rows - 1) * divider > viewportHeight)
+            {
+                viewportWidth = Math.Max(1, viewportWidth - scrollbar);
+                columns = ColumnsFor(viewportWidth);
+                rows = (cards.Count + columns - 1) / columns;
+            }
+
+            int tileWidth = viewportWidth - (columns - 1) * divider;
+            int tileHeight = Math.Max(rows * minimumHeight, viewportHeight - (rows - 1) * divider);
+            _board.AutoScrollMinSize = new Size(0, tileHeight + (rows - 1) * divider);
+            Point scroll = _board.AutoScrollPosition;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                int row = i / columns;
+                int column = i % columns;
+                int left = column * tileWidth / columns;
+                int top = row * tileHeight / rows;
+                cards[i].SetBounds(left + column * divider + scroll.X, top + row * divider + scroll.Y,
+                    (column + 1) * tileWidth / columns - left, (row + 1) * tileHeight / rows - top);
+            }
+        }
+        finally
+        {
+            _board.ResumeLayout(true);
+            _layingOutCards = false;
+            UpdateDashboardScrollBar();
+        }
+    }
+
+    private void LayoutSideBySide(List<MonitorCard> cards, int divider)
+    {
+        Size viewport = _dashboardViewport.ClientSize;
+        divider = Math.Min(divider, Math.Max(0, (viewport.Width - cards.Count) / Math.Max(1, cards.Count - 1)));
+        int gaps = (cards.Count - 1) * divider;
+        int widths = Math.Max(0, viewport.Width - gaps);
+        for (int i = 0; i < cards.Count; i++)
+        {
+            int left = i * widths / cards.Count;
+            cards[i].SetBounds(left + i * divider, 0, (i + 1) * widths / cards.Count - left, viewport.Height);
+        }
+    }
+
+    private void UpdateDashboardScrollBar()
+    {
+        bool dark = ReferenceEquals(_theme, Themes.Dark) && !SystemInformation.HighContrast;
+        bool enabled = dark && _board.VerticalScroll.Visible;
+        if (enabled)
+        {
+            int width = Math.Max(1, _dashboardViewport.ClientSize.Width - _board.ClientSize.Width);
+            _darkScrollBar.SetBounds(_dashboardViewport.ClientSize.Width - width, 0, width, _board.ClientSize.Height);
+            _darkScrollBar.Invalidate();
+        }
+        _darkScrollBar.Visible = enabled;
+    }
+
+    private void ShowColumnMenu(object? sender, EventArgs e)
+    {
+        _columnMenu?.Dispose();
+        var menu = _columnMenu = new ContextMenuStrip { Font = Typography.Interface(9.5f) };
+        for (int count = 1; count <= 4; count++)
+        {
+            int columns = count;
+            var item = new ToolStripMenuItem(columns == 1 ? "1 column · vertical stack" : $"{columns} columns")
+                { Checked = !_sideBySide && _layoutColumns == columns };
+            item.Click += (_, _) => SetLayoutColumns(columns);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Side by side · single row", null, (_, _) => UseSideBySide())
+            { Checked = _sideBySide });
+        menu.Show(_columnsButton, new Point(0, _columnsButton.Height));
+    }
+
+    private void SetLayoutColumns(int columns)
+    {
+        if (_sideBySide) _board.AutoScrollPosition = Point.Empty;
+        _sideBySide = false;
+        _board.AutoScroll = true;
+        _layoutColumns = columns;
+        LayoutCards();
+    }
+
+    private void UseSideBySide()
+    {
+        if (_sideBySide) return;
+        _board.AutoScrollPosition = Point.Empty;
+        _sideBySide = true;
+        _board.AutoScrollMinSize = Size.Empty;
+        _board.AutoScroll = false;
+        LayoutCards();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != Keys.F5) return base.ProcessCmdKey(ref msg, keyData);
+        ToggleAllMonitors();
+        return true;
+    }
+
+    private void ToggleAllMonitors()
+    {
+        var cards = _hosts.All.Select(host => host.Card).ToArray();
+        bool pause = cards.Any(card => card.IsMonitoring);
+        foreach (var card in cards)
+        {
+            if (pause)
+            {
+                if (card.IsMonitoring) card.SetPaused(true);
+            }
+            else
+                card.StartConfiguredMonitor();
         }
     }
 
     private void ShowMenu(object? sender, EventArgs e)
     {
-        var menu = new ContextMenuStrip { Font = Typography.Interface(9.5f) };
+        _dashboardMenu?.Dispose();
+        var menu = _dashboardMenu = new ContextMenuStrip { Font = Typography.Interface(9.5f) };
+        AddToolMenuItems(menu);
         menu.Items.Add("Import host list…", null, (_, _) => ImportHosts());
         menu.Items.Add("Export host list…", null, (_, _) => ExportHosts());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Light theme", null, (_, _) => ApplyTheme(Themes.Light));
         menu.Items.Add("Dark theme", null, (_, _) => ApplyTheme(Themes.Dark));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Check for updates…", null, async (_, _) =>
-            await CheckForUpdatesAsync(showNoUpdateMessage: true));
+        if (DistributionChannel.AllowsGitHubUpdates)
+            menu.Items.Add("Check for updates…", null, async (_, _) =>
+                await CheckForUpdatesAsync(showNoUpdateMessage: true));
+        else
+            menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("About PulsePing", null, (_, _) =>
+        menu.Items.Add("About Netping Pro", null, (_, _) =>
         {
             using var about = new AboutDialog(_theme, Icon);
             about.ShowDialog(this);
@@ -514,10 +796,11 @@ internal sealed class MainForm : Form
 
     private async Task CheckForUpdatesAsync(bool showNoUpdateMessage)
     {
+        if (!DistributionChannel.AllowsGitHubUpdates) return;
         if (_updateCheckRunning)
         {
             if (showNoUpdateMessage)
-                MessageBox.Show(this, "An update check is already running.", "PulsePing updates",
+                MessageBox.Show(this, "An update check is already running.", "Netping Pro updates",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -531,10 +814,10 @@ internal sealed class MainForm : Form
             if (result.IsUpdateAvailable)
             {
                 DialogResult download = MessageBox.Show(this,
-                    $"PulsePing {result.LatestVersionText} is available.\n" +
+                    $"Netping Pro {result.LatestVersionText} is available.\n" +
                     $"You are currently using {UpdateChecker.CurrentVersionText}.\n\n" +
                     "Download the update now? You can review the download progress and choose when to install.",
-                    "PulsePing update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    "Netping Pro update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (download == DialogResult.Yes)
                 {
                     using var updater = new UpdateDownloadDialog(result, _theme);
@@ -545,9 +828,9 @@ internal sealed class MainForm : Form
             else if (showNoUpdateMessage)
             {
                 MessageBox.Show(this,
-                    $"PulsePing {UpdateChecker.CurrentVersionText} is up to date.\n" +
+                    $"Netping Pro {UpdateChecker.CurrentVersionText} is up to date.\n" +
                     $"The latest public release is {result.LatestVersionText}.",
-                    "PulsePing updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "Netping Pro updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
@@ -558,7 +841,7 @@ internal sealed class MainForm : Form
             if (showNoUpdateMessage && !IsDisposed && !Disposing)
             {
                 MessageBox.Show(this,
-                    "PulsePing could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
+                    "Netping Pro could not check GitHub Releases. Please verify your internet connection and try again.\n\n" +
                     ex.Message,
                     "Update check failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -573,35 +856,76 @@ internal sealed class MainForm : Form
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export PulsePing hosts",
-            Filter = "PulsePing host list (*.json)|*.json",
-            FileName = "pulseping-hosts.json"
+            Title = "Export Netping Pro hosts",
+            Filter = "Netping Pro host list (*.json)|*.json|Excel workbook (*.xlsx)|*.xlsx|Text file (*.txt)|*.txt",
+            FileName = "netping-hosts"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var definitions = _cards.Select(card => card.GetDefinition()).
+        var definitions = _hosts.All.Select(host => host.Card.GetDefinition()).
             Where(item => !string.IsNullOrWhiteSpace(item.Address)).ToArray();
-        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(definitions,
-            new JsonSerializerOptions { WriteIndented = true }));
+        string? temporaryPath = null;
+        try
+        {
+            string destination = Path.GetFullPath(dialog.FileName);
+            string stagingPath = Path.Combine(Path.GetDirectoryName(destination)!, $".netping-{Guid.NewGuid():N}.tmp");
+            using (var output = new FileStream(stagingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temporaryPath = stagingPath;
+                HostFiles.Export(output, definitions, Path.GetExtension(destination));
+                output.Flush(flushToDisk: true);
+            }
+            if (File.Exists(destination))
+                File.Replace(stagingPath, destination, destinationBackupFileName: null);
+            else
+                File.Move(stagingPath, destination);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not save the host list. Check that the destination is writable and try again.",
+                "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private void ImportHosts()
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Import PulsePing hosts",
-            Filter = "PulsePing host list (*.json)|*.json"
+            Title = "Import Netping Pro hosts",
+            Filter = "Supported host files (*.json;*.docx;*.xlsx;*.txt)|*.json;*.docx;*.xlsx;*.txt|Netping Pro host list (*.json)|*.json|Word document (*.docx)|*.docx|Excel workbook (*.xlsx)|*.xlsx|Text file (*.txt)|*.txt"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var definitions = JsonSerializer.Deserialize<HostDefinition[]>(File.ReadAllText(dialog.FileName)) ?? [];
+            string extension = Path.GetExtension(dialog.FileName);
+            if (!extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                using var document = File.OpenRead(dialog.FileName);
+                AppendScannedHosts(HostFiles.ScanAddresses(document, extension));
+                return;
+            }
+            const int maxHostListBytes = 1024 * 1024;
+            using var input = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (input.Length > maxHostListBytes)
+                throw new InvalidDataException("A host list file can be at most 1 MiB. The current session was not changed.");
+            using var reader = new StreamReader(input);
+            var definitions = JsonSerializer.Deserialize<HostDefinition[]>(reader.ReadToEnd()) ?? [];
             if (definitions.Length == 0) throw new InvalidDataException("The file contains no hosts.");
-            foreach (var card in _cards) card.Dispose();
-            _cards.Clear();
-            _board.Controls.Clear();
-            foreach (var definition in definitions.Take(64)) AddCard(false, definition);
-            while (_cards.Count < 2) AddCard(false);
-            LayoutCards();
+            if (definitions.Length > 64) throw new InvalidDataException("A host list can contain at most 64 hosts. The current session was not changed.");
+            foreach (var definition in definitions)
+            {
+                if (!MonitorLibrary.ValidDefinition(definition))
+                    throw new InvalidDataException("Each host must have a valid hostname or IP address, an interval of 1–60 seconds, and a timeout of 100–5000 milliseconds. The current session was not changed.");
+            }
+            ReplaceHosts(definitions);
         }
         catch (Exception ex)
         {
@@ -610,16 +934,71 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void ReplaceHosts(IEnumerable<HostDefinition> definitions)
+    {
+        foreach (var host in _hosts.All) RemoveOwnedCard(host.Card);
+        _board.AutoScrollPosition = Point.Empty;
+        foreach (var definition in definitions) AddCard(false, definition);
+        while (_cards.Count < 2) AddCard(false);
+        LayoutCards();
+    }
+
+    private void AppendScannedHosts(string[] addresses)
+    {
+        if (addresses.Length == 0) throw new InvalidDataException("No IPv4 or IPv6 addresses were found.");
+        var owned = _hosts.All;
+        var existing = owned.Select(host => host.Card.GetFavoriteDefinition().Address)
+            .Where(address => System.Net.IPAddress.TryParse(address, out _))
+            .Select(address => System.Net.IPAddress.Parse(address).ToString())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var additional = addresses.Where(address => !existing.Contains(address)).ToArray();
+        if (additional.Length == 0)
+        {
+            MessageBox.Show(this, "All detected IP addresses are already in the monitor list.",
+                "Scan complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var empty = new Queue<MonitorCard>(owned.Where(host => host.Window is null &&
+            host.Card.Address.Length == 0 && host.Card.GetFavoriteDefinition().Address.Length == 0).Select(host => host.Card));
+        if (owned.Length + Math.Max(0, additional.Length - empty.Count) > 64)
+            throw new InvalidDataException("The detected addresses would exceed the 64-host limit. No hosts were added.");
+        foreach (string address in additional)
+        {
+            var definition = new HostDefinition(address, 1, 900, true);
+            if (empty.TryDequeue(out var card)) card.LoadDefinition(definition);
+            else AddCard(false, definition);
+        }
+        LayoutCards();
+    }
+
     private void ApplyTheme(AppTheme theme)
     {
+        _hosts.VerifyAccess();
         _theme = theme;
         ApplyTitleBarTheme();
         BackColor = theme.Background;
         _toolbar.BackColor = theme.Toolbar;
         _board.BackColor = theme.Background;
+        _darkScrollBar.BackColor = theme.Toolbar;
+        _darkScrollBar.ForeColor = theme.Muted;
+        _statusToast.ApplyTheme(theme);
+        UpdateDashboardScrollBar();
         ConfigureButton(_addButton, "+", "Add Host", false);
+        ConfigureButton(_columnsButton, "", "Columns", false);
+        ConfigureButton(_bulkButton, "", "Start / pause all", false);
+        _addButton.TabTint = _columnsButton.TabTint = _bulkButton.TabTint = theme.Accent;
+
         ConfigureButton(_menuButton, "", "•••", false);
-        foreach (var card in _cards) card.SetTheme(theme);
+        foreach (var host in _hosts.All)
+        {
+            host.Card.SetTheme(theme);
+            if (host.Window is { } popup)
+            {
+                popup.BackColor = theme.Background;
+                ApplyTitleBarTheme(popup);
+                popup.Invalidate(true);
+            }
+        }
         _toolbar.Invalidate();
         _board.Invalidate(true);
     }
@@ -636,7 +1015,7 @@ internal sealed class AboutDialog : Form
 
     public AboutDialog(AppTheme theme, Icon? appIcon)
     {
-        Text = "About PulsePing";
+        Text = "About Netping Pro";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -688,21 +1067,26 @@ internal sealed class AboutDialog : Form
         _mark.Margin = new Padding(0, 4, 20, 0);
         header.Controls.Add(_mark, 0, 0);
         var identity = Stack();
-        identity.Controls.Add(Label("PulsePing", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
+        identity.Controls.Add(Label("Netping Pro", Typography.Royal(25f, FontStyle.Bold), theme.Foreground));
         identity.Controls.Add(Label("NETWORK MONITOR FOR WINDOWS", Typography.Interface(8.5f, FontStyle.Bold), theme.Accent));
         identity.Controls.Add(Label($"Version {UpdateChecker.CurrentVersionText}", Typography.Interface(9.5f), theme.Muted));
         header.Controls.Add(identity, 1, 0);
         AddRow(header);
         AddSection("ABOUT THE PRODUCT",
-            "PulsePing is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
+            "Netping Pro is a Windows workspace for monitoring the reachability, latency and stability of individual network hosts in real time.");
         AddSection("CORE CAPABILITIES",
             "• Monitor multiple hosts with configurable intervals and timeouts.\n" +
             "• View live responses, latency history and packet-loss statistics.\n" +
             "• Pause, resume, pop out and pin individual monitors on top.\n" +
             "• Import and export hosts, with light and dark themes.\n" +
-            "• Check for updates in the background on every launch.");
+            (DistributionChannel.AllowsGitHubUpdates
+                ? "• Check for updates in the background on every launch."
+                : "• Receive updates through Microsoft Store."));
         AddSection("PRIVACY & RESPONSIBLE DESIGN",
-            "PulsePing pings only addresses you enter. It performs no range scanning, network discovery or telemetry. Startup update checks contact GitHub without sending monitored addresses or ping history.");
+            "Netping Pro pings only addresses you enter. It performs no range scanning, network discovery or telemetry. " +
+            (DistributionChannel.AllowsGitHubUpdates
+                ? "Startup update checks contact GitHub without sending monitored addresses or ping history."
+                : "Microsoft Store manages updates; this edition does not check GitHub for updates."));
 
         var credits = Stack();
         credits.Padding = new Padding(18, 14, 18, 14);
@@ -862,13 +1246,14 @@ internal sealed class HostSettingsDialog : Form
 
     public HostSettingsDialog(AppTheme theme, int interval, int timeout, bool paused)
     {
+        SuspendLayout();
         Text = "Monitor settings";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(420, 290);
+        ClientSize = new Size(480, 290);
         BackColor = theme.Background;
         ForeColor = theme.Foreground;
         Font = Typography.Interface(9.5f);
@@ -915,7 +1300,7 @@ internal sealed class HostSettingsDialog : Form
             TextColor = theme.Foreground, BackColor = theme.Background,
             DialogResult = DialogResult.Cancel
         };
-        cancel.SetBounds(204, 238, 88, 36);
+        cancel.SetBounds(264, 238, 88, 36);
         Controls.Add(cancel);
 
         var save = new PillButton
@@ -925,10 +1310,13 @@ internal sealed class HostSettingsDialog : Form
             TextColor = Color.White, BackColor = theme.Background,
             DialogResult = DialogResult.OK
         };
-        save.SetBounds(302, 238, 88, 36);
+        save.SetBounds(362, 238, 88, 36);
         Controls.Add(save);
         AcceptButton = save;
         CancelButton = cancel;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
     }
 
     private void AddField(string label, string suffix, NumericUpDown field, int y, AppTheme theme)
@@ -953,6 +1341,30 @@ internal sealed class HostSettingsDialog : Form
 
 internal sealed class MonitorCard : Control
 {
+    internal const int MinimumDashboardHeight = 120;
+    // Owner drawing uses 96-DPI coordinates; child HWNDs use physical pixels.
+    private int LogicalWidth => (int)Math.Round(Width * 96d / DeviceDpi);
+    private int LogicalHeight => (int)Math.Round(Height * 96d / DeviceDpi);
+    private bool CompactFooter => LogicalWidth < 360 || LogicalHeight < 145;
+    private bool StackedFooter => LogicalWidth < 236;
+    private bool StatusStrip => LogicalWidth < 96;
+    private readonly Font _addressFont = Typography.Interface(11f);
+    private readonly Font _actionFont = Typography.Interface(9.5f);
+    private readonly Font _compactAddressFont = Typography.Interface(9.5f);
+    private readonly Font _compactActionFont = Typography.Interface(8.5f);
+    private int Dpi(int logical) => (int)Math.Round(logical * DeviceDpi / 96d);
+    private static Font PaintRoyal(float size, FontStyle style = FontStyle.Regular) =>
+        new("Segoe UI Variable Display", size * 96f / 72f, style, GraphicsUnit.Pixel);
+    private static Font PaintInterface(float size, FontStyle style = FontStyle.Regular) =>
+        new("Segoe UI Variable Text", size * 96f / 72f, style, GraphicsUnit.Pixel);
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        PositionChildren();
+        Invalidate();
+    }
+
     private readonly TextBox _address = new();
     private readonly PillButton _pingButton = new();
     private readonly PillButton _pauseButton = new() { Visible = false };
@@ -966,39 +1378,40 @@ internal sealed class MonitorCard : Control
         AutoPopDelay = 5000,
         ShowAlways = true
     };
-    private readonly System.Windows.Forms.Timer _pingTimer = new() { Interval = 1000 };
-    private readonly System.Windows.Forms.Timer _animationTimer = new() { Interval = 15 };
+    private readonly MonitorSession _session;
+    private readonly System.Windows.Forms.Timer _responseAnimationTimer = new() { Interval = 16 };
     private readonly System.Diagnostics.Stopwatch _animationClock = System.Diagnostics.Stopwatch.StartNew();
-    private readonly List<PingEvent> _events = [];
-    private readonly List<long?> _history = [];
-    private AppTheme _theme;
-    private string _target = "";
-    private string _status = "";
-    private bool _probing;
-    private bool _paused;
-    private bool _detached;
-    private int _intervalSeconds = 1;
-    private int _timeoutMs = 900;
-    private int _attempts;
-    private int _failures;
-    private float _phase;
-    private float _pauseButtonWidth = 86;
-    private float _pauseButtonTargetWidth = 86;
     private double _lastEventAnimationSeconds = double.NegativeInfinity;
+    private IReadOnlyList<PingEvent> _events => _session.Statistics.Events;
+    private IReadOnlyList<long?> _history => _session.Statistics.History;
+    private AppTheme _theme;
+    private string _target => _session.Target;
+    private string _status => _session.Status;
+    private bool _paused => _session.Paused;
+    private bool _detached;
+    private bool ShowResponseTimestamps => LogicalWidth >= 216;
+    private bool ShowResponseSheen => FindForm()?.WindowState != FormWindowState.Maximized;
+    private int _intervalSeconds => _session.IntervalSeconds;
+    private float ResponseSheenSeconds => _intervalSeconds * .36f;
+    private int _timeoutMs => _session.TimeoutMs;
+    private int _pauseButtonWidth = 70;
 
     public event Action<MonitorCard>? RemoveRequested;
     public event Action<MonitorCard>? PopOutRequested;
     public string Address => _target;
 
-    public MonitorCard(AppTheme theme)
+    public MonitorCard(AppTheme theme) : this(theme, new NativePingTransport(), new WinFormsMonitorScheduler()) { }
+
+    internal MonitorCard(AppTheme theme, IPingTransport transport, IMonitorScheduler scheduler)
     {
+        _session = new MonitorSession(transport, scheduler);
         _theme = theme;
         Font = Typography.Interface(9.5f);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
 
         _address.BorderStyle = BorderStyle.None;
-        _address.Font = Typography.Interface(11f);
+        _address.Font = _addressFont;
         _address.PlaceholderText = "Enter a hostname or IP address";
         _address.TextChanged += (_, _) =>
         {
@@ -1046,23 +1459,14 @@ internal sealed class MonitorCard : Control
         Controls.Add(_settingsButton);
         BindFeatureTip(_settingsButton, () => "Monitor settings");
 
-        _pingTimer.Tick += async (_, _) => await ProbeAsync();
-        _animationTimer.Tick += (_, _) =>
+        _session.Changed += SessionChanged;
+        _responseAnimationTimer.Tick += (_, _) =>
         {
-            double now = _animationClock.Elapsed.TotalSeconds;
-            _phase = (float)(now * .38 % 1.0);
-            if (Math.Abs(_pauseButtonWidth - _pauseButtonTargetWidth) > .2f)
-            {
-                _pauseButtonWidth += (_pauseButtonTargetWidth - _pauseButtonWidth) * .2f;
-                if (Math.Abs(_pauseButtonWidth - _pauseButtonTargetWidth) < .35f)
-                    _pauseButtonWidth = _pauseButtonTargetWidth;
-                PositionChildren();
-                Invalidate(new Rectangle(0, Math.Max(0, Height - 62), Width, 62));
-            }
-            if (string.IsNullOrWhiteSpace(_target) || now - _lastEventAnimationSeconds < .82)
-                Invalidate();
+            double duration = ShowResponseSheen ? Math.Max(.72, ResponseSheenSeconds) : .72;
+            if (_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds >= duration)
+                _responseAnimationTimer.Stop();
+            Invalidate();
         };
-        _animationTimer.Start();
         SetTheme(theme);
     }
 
@@ -1070,7 +1474,7 @@ internal sealed class MonitorCard : Control
     {
         button.Glyph = glyph;
         button.Text = text;
-        button.Font = Typography.Interface(9.5f);
+        button.Font = _actionFont;
     }
 
     private void BindFeatureTip(Control control, Func<string> text)
@@ -1085,7 +1489,11 @@ internal sealed class MonitorCard : Control
         control.MouseDown += (_, _) => _toolTips.Hide(control);
     }
 
-    public void FocusAddress() { _address.Focus(); }
+    public void FocusAddress()
+    {
+        if (StatusStrip) Focus();
+        else _address.Focus();
+    }
 
     public void SetDetached(bool detached)
     {
@@ -1099,60 +1507,38 @@ internal sealed class MonitorCard : Control
     }
 
     public HostDefinition GetDefinition() => new(_target, _intervalSeconds, _timeoutMs, _paused);
+    internal HostDefinition GetFavoriteDefinition() =>
+        new(ResolveAlias(_address.Text.Trim()), _intervalSeconds, _timeoutMs, _paused);
+    internal MonitorHistory History { get; } = new();
+    internal Func<string, string> ResolveAlias = static input => input;
+    internal event Action<MonitorCard, PingEvent>? SampleAccepted;
 
     public void LoadDefinition(HostDefinition definition)
     {
-        _target = definition.Address?.Trim() ?? "";
-        _intervalSeconds = Math.Clamp(definition.IntervalSeconds, 1, 60);
-        _timeoutMs = Math.Clamp(definition.TimeoutMs, 100, 5000);
-        _address.Text = _target;
+        _session.Configure(definition.IntervalSeconds, definition.TimeoutMs);
+        _session.Start(definition.Address ?? "", newStatisticsSession: true);
+        _address.Text = _session.Target;
         SetPaused(definition.Paused);
-        if (!_paused && !string.IsNullOrWhiteSpace(_target))
-        {
-            _pingTimer.Interval = _intervalSeconds * 1000;
-            _pingTimer.Start();
-            _ = ProbeAsync();
-        }
     }
 
     public void SetPaused(bool paused)
     {
-        _paused = paused;
-        if (_paused)
-        {
-            _pingTimer.Stop();
-            if (!string.IsNullOrWhiteSpace(_target)) _status = "Paused";
-        }
-        else if (!string.IsNullOrWhiteSpace(_target))
-        {
-            _pingTimer.Interval = _intervalSeconds * 1000;
-            _pingTimer.Start();
-            _status = "Waiting";
-            _ = ProbeAsync();
-        }
-        UpdateChildSurfaces();
-        Invalidate();
+        if (paused) _session.Pause();
+        else { _session.Resume(); _ = ProbeAsync(); }
     }
 
     private void ShowSettings()
     {
         using var dialog = new HostSettingsDialog(_theme, _intervalSeconds, _timeoutMs, _paused);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
-        _intervalSeconds = dialog.IntervalSeconds;
-        _timeoutMs = dialog.TimeoutMs;
-        _pingTimer.Interval = _intervalSeconds * 1000;
+        _session.Configure(dialog.IntervalSeconds, dialog.TimeoutMs);
         SetPaused(dialog.Paused);
     }
 
     public void ClearMonitor()
     {
-        _pingTimer.Stop();
-        _target = "";
-        _status = "";
-        _paused = false;
-        _attempts = _failures = 0;
-        _events.Clear();
-        _history.Clear();
+        ResetResponseAnimation();
+        _session.Clear();
         _address.Clear();
         _address.Focus();
         UpdateChildSurfaces();
@@ -1195,8 +1581,7 @@ internal sealed class MonitorCard : Control
         _pauseButton.Visible = !string.IsNullOrWhiteSpace(_target);
         _pauseButton.Glyph = _paused ? "▶" : "Ⅱ";
         _pauseButton.Text = _paused ? "Resume" : "Pause";
-        _pauseButtonTargetWidth = _pauseButton.Visible ? MeasurePauseButtonWidth() : 86;
-        if (!_pauseButton.Visible) _pauseButtonWidth = _pauseButtonTargetWidth;
+        _pauseButtonWidth = _pauseButton.Visible ? MeasurePauseButtonWidth() : 70;
         _pauseButton.FillColor = DrawingTools.Mix(cardColor, _theme.Accent, .08f);
         _pauseButton.HoverColor = DrawingTools.Mix(cardColor, _theme.Accent, .16f);
         _pauseButton.TextColor = _theme.Accent;
@@ -1215,12 +1600,13 @@ internal sealed class MonitorCard : Control
         string label = $"{_pauseButton.Glyph}  {_pauseButton.Text}";
         Size measured = TextRenderer.MeasureText(label, _pauseButton.Font,
             new Size(int.MaxValue, 34), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        return Math.Clamp(measured.Width + 24, 86, 124);
+        int padding = CompactFooter ? 12 : 16;
+        return Math.Clamp((int)Math.Ceiling(measured.Width * 96d / DeviceDpi) + padding, CompactFooter ? 58 : 70, 108);
     }
 
     private bool AddressIsAccepted =>
         !string.IsNullOrWhiteSpace(_target) &&
-        string.Equals(_address.Text.Trim(), _target, StringComparison.OrdinalIgnoreCase);
+        string.Equals(ResolveAlias(_address.Text.Trim()), _target, StringComparison.OrdinalIgnoreCase);
 
     private void UpdateAddressPresentation()
     {
@@ -1244,102 +1630,179 @@ internal sealed class MonitorCard : Control
 
     private void PositionChildren()
     {
-        int bottom = Height - 48;
-        int pauseWidth = Math.Max(1, (int)Math.Round(_pauseButtonWidth));
-        _pingButton.SetBounds(Math.Max(110, Width - 102), bottom, 86, 34);
-        _pauseButton.SetBounds(Math.Max(18, Width - 108 - pauseWidth), bottom, pauseWidth, 34);
-        int addressReserve = _pauseButton.Visible ? 146 + pauseWidth : 140;
-        int addressWidth = Math.Max(70, Width - addressReserve);
-        if (AddressIsAccepted && addressWidth >= 150)
-            _address.SetBounds(48, bottom + 3, addressWidth - 52, 25);
-        else
-            _address.SetBounds(22, bottom + 3, addressWidth, 25);
-        _removeButton.SetBounds(Width - 49, 11, 32, 32);
-        _popButton.SetBounds(Width - 85, 11, 32, 32);
-        _settingsButton.SetBounds(Width - 121, 11, 32, 32);
+        bool strip = StatusStrip;
+        _address.Visible = _pingButton.Visible = _settingsButton.Visible = _popButton.Visible = _removeButton.Visible = !strip;
+        _pauseButton.Visible = !strip && _target.Length != 0;
+        TabStop = strip;
+        Cursor = strip ? Cursors.Hand : Cursors.Default;
+        AccessibleName = strip ? (_target.Length == 0 ? "Open empty host monitor" : $"Open monitor for {_target}. {_status}") : null;
+        if (strip) return;
+        bool compact = CompactFooter;
+        bool stacked = StackedFooter;
+        Font addressFont = compact ? _compactAddressFont : _addressFont;
+        Font actionFont = compact ? _compactActionFont : _actionFont;
+        if (!ReferenceEquals(_address.Font, addressFont)) _address.Font = addressFont;
+        if (!ReferenceEquals(_pingButton.Font, actionFont)) _pingButton.Font = actionFont;
+        _pingButton.Glyph = stacked ? "" : "▶";
+        _pauseButton.Glyph = stacked ? "" : _paused ? "▶" : "Ⅱ";
+        if (!ReferenceEquals(_pauseButton.Font, actionFont))
+        {
+            _pauseButton.Font = actionFont;
+            if (_pauseButton.Visible) _pauseButtonWidth = MeasurePauseButtonWidth();
+        }
+        var footer = FooterBounds();
+        SetLogicalBounds(_pingButton, footer.Ping.X, footer.Ping.Y, footer.Ping.Width, footer.Ping.Height);
+        SetLogicalBounds(_pauseButton, footer.Pause.X, footer.Pause.Y, footer.Pause.Width, footer.Pause.Height);
+        int inset = AddressIsAccepted && footer.Address.Width >= 120 ? 30 : compact ? 5 : 7;
+        int textWidth = Math.Max(1, footer.Address.Width - 2 * inset);
+        string hint = textWidth >= 215 && !compact ? "Enter a hostname or IP address"
+            : textWidth >= 116 ? "Hostname or IP address" : "Host or IP";
+        if (_address.PlaceholderText != hint) _address.PlaceholderText = hint;
+        int inputHeight = _address.PreferredHeight;
+        _address.SetBounds(Dpi(footer.Address.Left + inset), Dpi(footer.Address.Top + footer.Address.Height / 2) - inputHeight / 2,
+            Dpi(textWidth), inputHeight);
+        int iconSize = stacked ? 20 : 26;
+        int iconGap = stacked ? 2 : 4;
+        int iconRight = LogicalWidth - (stacked ? 8 : 18);
+        SetLogicalBounds(_removeButton, iconRight - iconSize, 9, iconSize, iconSize);
+        SetLogicalBounds(_popButton, iconRight - 2 * iconSize - iconGap, 9, iconSize, iconSize);
+        SetLogicalBounds(_settingsButton, iconRight - 3 * iconSize - 2 * iconGap, 9, iconSize, iconSize);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (StatusStrip && e.Button == MouseButtons.Left) PopOutRequested?.Invoke(this);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (StatusStrip && e.KeyCode is Keys.Enter or Keys.Space)
+        {
+            e.SuppressKeyPress = true;
+            PopOutRequested?.Invoke(this);
+        }
+    }
+
+    private (Rectangle Address, Rectangle Ping, Rectangle Pause) FooterBounds()
+    {
+        if (StackedFooter)
+        {
+            const int inset = 6;
+            const int gapBetweenButtons = 4;
+            int available = Math.Max(1, LogicalWidth - 2 * inset);
+            int actionsTop = LogicalHeight - 30;
+            int actionWidth = Math.Min(70, _pauseButton.Visible ? Math.Max(1, (available - gapBetweenButtons) / 2) : available);
+            int groupWidth = _pauseButton.Visible ? 2 * actionWidth + gapBetweenButtons : actionWidth;
+            int groupLeft = (LogicalWidth - groupWidth) / 2;
+            int stackedPingLeft = groupLeft + (_pauseButton.Visible ? actionWidth + gapBetweenButtons : 0);
+            return (new Rectangle(inset, actionsTop - 34, available, 28),
+                new Rectangle(stackedPingLeft, actionsTop, actionWidth, 24),
+                new Rectangle(groupLeft, actionsTop, actionWidth, 24));
+        }
+        bool compact = CompactFooter;
+        int edge = compact ? 12 : 18;
+        int gap = compact ? 6 : 10;
+        int buttonWidth = compact ? 58 : 68;
+        int buttonHeight = compact ? 24 : 28;
+        int fieldHeight = compact ? 30 : 36;
+        int centerY = LogicalHeight - (compact ? 23 : 30);
+        int pingLeft = LogicalWidth - edge - buttonWidth;
+        int pauseWidth = Math.Clamp(_pauseButtonWidth, 1, Math.Max(1, pingLeft - edge - 92));
+        var ping = new Rectangle(pingLeft, centerY - buttonHeight / 2, buttonWidth, buttonHeight);
+        var pause = new Rectangle(pingLeft - gap - pauseWidth, centerY - buttonHeight / 2, pauseWidth, buttonHeight);
+        int addressRight = (_pauseButton.Visible ? pause.Left : ping.Left) - gap;
+        return (new Rectangle(edge, centerY - fieldHeight / 2, Math.Max(1, addressRight - edge), fieldHeight), ping, pause);
+    }
+
+    private void SetLogicalBounds(Control control, int x, int y, int width, int height)
+        => control.SetBounds(Dpi(x), Dpi(y), Dpi(width), Dpi(height));
+
+    internal bool IsMonitoring => _target.Length != 0 && !_paused;
+
+    internal void StartConfiguredMonitor()
+    {
+        if (AddressIsAccepted && _paused)
+        {
+            SetPaused(false);
+            return;
+        }
+
+        if (MonitorLibrary.IsHost(ResolveAlias(_address.Text.Trim())))
+            StartOrPing();
     }
 
     private void StartOrPing()
     {
-        string address = _address.Text.Trim();
-        if (string.IsNullOrWhiteSpace(address)) { _address.Focus(); return; }
-        if (!string.Equals(address, _target, StringComparison.OrdinalIgnoreCase))
+        string input = _address.Text.Trim();
+        if (input.Length == 0) { _address.Focus(); return; }
+        string address = ResolveAlias(input);
+        if (!MonitorLibrary.IsHost(address))
         {
-            _target = address;
-            _status = "Waiting";
-            _attempts = _failures = 0;
-            _events.Clear();
-            _history.Clear();
+            MessageBox.Show(this, "Enter a valid hostname, IP address, or saved alias.",
+                "Invalid monitor target", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _address.Focus();
+            return;
         }
-        if (!string.Equals(_address.Text, address, StringComparison.Ordinal))
-            _address.Text = address;
-        _paused = false;
-        UpdateChildSurfaces();
-        _pingTimer.Interval = _intervalSeconds * 1000;
-        _pingTimer.Start();
+        if (!string.Equals(_address.Text, input, StringComparison.Ordinal))
+            _address.Text = input;
+        if (!string.Equals(address, _target, StringComparison.OrdinalIgnoreCase))
+            ResetResponseAnimation();
+        _session.Start(address);
         _ = ProbeAsync();
     }
 
-    private async Task ProbeAsync()
-    {
-        if (_probing || _paused || string.IsNullOrWhiteSpace(_target)) return;
-        _probing = true;
-        _status = "Waiting";
-        Invalidate();
-        bool success = false;
-        long latency = 0;
-        try
-        {
-            using var ping = new Ping();
-            PingReply reply = await ping.SendPingAsync(_target, _timeoutMs);
-            success = reply.Status == IPStatus.Success;
-            latency = success ? Math.Max(1, reply.RoundtripTime) : 0;
-        }
-        catch { success = false; }
+    private Task ProbeAsync() => _session.ProbeAsync();
 
-        if (IsDisposed) return;
-        _attempts++;
-        if (!success) _failures++;
-        _status = success ? "Online" : "Offline";
-        _events.Add(new PingEvent(DateTime.Now, success, latency));
-        _lastEventAnimationSeconds = _animationClock.Elapsed.TotalSeconds;
-        _history.Add(success ? latency : null);
-        if (_events.Count > 50) _events.RemoveAt(0);
-        if (_history.Count > 60) _history.RemoveAt(0);
-        _probing = false;
+    private void SessionChanged(bool acceptedResponse)
+    {
+        if (IsDisposed || Disposing) return;
+        if (acceptedResponse)
+        {
+            _lastEventAnimationSeconds = _animationClock.Elapsed.TotalSeconds;
+            _responseAnimationTimer.Start();
+            SampleAccepted?.Invoke(this, _events[^1]);
+        }
+        else if (_paused || _target.Length == 0)
+            History.Reset(_target);
         UpdateChildSurfaces();
         Invalidate();
+    }
+
+    private void ResetResponseAnimation()
+    {
+        _responseAnimationTimer.Stop();
+        _lastEventAnimationSeconds = double.NegativeInfinity;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         bool online = _status == "Online";
         bool offline = _status == "Offline";
         Color cardColor = online ? _theme.OnlineCard : offline ? _theme.OfflineCard : _theme.Card;
-        Color borderColor = online ? _theme.Online : offline ? _theme.Offline : _theme.Border;
-        using (var path = DrawingTools.Rounded(new RectangleF(2, 2, Width - 5, Height - 5), 18))
-        using (var fill = new SolidBrush(cardColor))
-        using (var border = new Pen(borderColor, 1.2f))
+        using (var surface = new SolidBrush(cardColor))
+            g.FillRectangle(surface, e.ClipRectangle);
+        g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        if (StatusStrip)
         {
-            g.FillPath(fill, path);
-            g.DrawPath(border, path);
+            DrawStatusStrip(g, online ? _theme.Online : offline ? _theme.Offline : _theme.Muted);
+            return;
         }
-        using (var separator = new Pen(_theme.Separator))
-            g.DrawLine(separator, 18, Height - 58, Width - 18, Height - 58);
-        int inputReserve = _pauseButton.Visible
-            ? 139 + Math.Max(1, (int)Math.Round(_pauseButtonWidth))
-            : 133;
+        Rectangle input = FooterBounds().Address;
+        int dividerY = input.Top - 7;
+        using (var divider = new Pen(_theme.Separator))
+            g.DrawLine(divider, 0, dividerY, LogicalWidth, dividerY);
         Color inputColor = online
             ? DrawingTools.Mix(_theme.Input, _theme.Online, .06f)
             : offline
                 ? DrawingTools.Mix(_theme.Input, _theme.Offline, .06f)
                 : _theme.Input;
-        using (var inputPath = DrawingTools.Rounded(
-            new RectangleF(17, Height - 52, Math.Max(60, Width - inputReserve), 40), 6))
+        using (var inputPath = DrawingTools.Rounded(input, Math.Min(6, input.Width / 2f)))
         using (var inputFill = new SolidBrush(inputColor))
         {
             g.FillPath(inputFill, inputPath);
@@ -1351,11 +1814,11 @@ internal sealed class MonitorCard : Control
             }
         }
 
-        if (AddressIsAccepted)
+        if (AddressIsAccepted && input.Width >= 120)
         {
             Color acceptedColor = online ? _theme.Online : offline ? _theme.Offline : _theme.Accent;
-            float iconX = 34;
-            float iconY = Height - 32;
+            float iconX = input.Left + 16;
+            float iconY = input.Top + input.Height / 2f;
             using var badgeFill = new SolidBrush(Color.FromArgb(22, acceptedColor));
             using var badgeBorder = new Pen(Color.FromArgb(150, acceptedColor), 1f);
             using var check = new Pen(acceptedColor, 1.65f)
@@ -1370,51 +1833,153 @@ internal sealed class MonitorCard : Control
             ]);
         }
 
-        if (string.IsNullOrWhiteSpace(_target)) DrawTopology(g);
-        else DrawMonitor(g, cardColor);
+        if (string.IsNullOrWhiteSpace(_target)) return;
+        if (LogicalHeight < 216 || LogicalWidth < 260) DrawCompactMonitor(g);
+        else DrawMonitor(g);
     }
 
-    private void DrawMonitor(Graphics g, Color cardColor)
+    private void DrawStatusStrip(Graphics g, Color status)
     {
-        using var titleFont = Typography.Royal(16f, FontStyle.Bold);
-        using var statusFont = Typography.Interface(9.5f, FontStyle.Bold);
-        using var smallFont = Typography.Interface(7.5f);
-        using var valueFont = Typography.Interface(9.5f, FontStyle.Bold);
+        using var mark = new SolidBrush(status);
+        float dot = Math.Min(8, Math.Max(1, LogicalWidth - 2));
+        g.FillEllipse(mark, (LogicalWidth - dot) / 2f, 10, dot, dot);
+        if (LogicalWidth >= 14)
+        {
+            var state = g.Save();
+            g.TranslateTransform(LogicalWidth / 2f, 26);
+            g.RotateTransform(90);
+            using var font = new Font("Segoe UI", 10f, GraphicsUnit.Pixel);
+            using var label = new StringFormat
+            {
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter,
+                FormatFlags = StringFormatFlags.NoWrap
+            };
+            using var text = new SolidBrush(_theme.Foreground);
+            g.DrawString(_target.Length == 0 ? "Add host" : $"{_target} · {_status}", font, text,
+                new RectangleF(0, -LogicalWidth / 2f, Math.Max(1, LogicalHeight - 32), LogicalWidth), label);
+            g.Restore(state);
+        }
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, LogicalWidth, LogicalHeight));
+    }
+
+    private void DrawCompactMonitor(Graphics g)
+    {
+        using var title = PaintRoyal(LogicalWidth < 155 ? 10.5f : 13f, FontStyle.Bold);
+        using var detail = PaintInterface(9.5f);
         using var foreground = new SolidBrush(_theme.Foreground);
         using var muted = new SolidBrush(_theme.Muted);
+        using var status = new SolidBrush(_status switch
+        {
+            "Online" => _theme.Online,
+            "Offline" => _theme.Offline,
+            _ => _theme.Muted
+        });
+        using var format = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        bool shortPane = LogicalHeight < 145;
+        bool narrowPane = StackedFooter;
+        int left = narrowPane ? 9 : 18;
+        int titleY = narrowPane ? 34 : shortPane ? 9 : 14;
+        int statusY = narrowPane ? 58 : shortPane ? 31 : 40;
+        int summaryY = FooterBounds().Address.Top - 25;
+        g.DrawString(_target, title, foreground,
+            new RectangleF(left, titleY, Math.Max(1, LogicalWidth - (narrowPane ? 2 * left : 143)), 23), format);
+        float age = (float)(_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds);
+        float pulse = MathF.Sin(Math.Clamp(age / .72f, 0, 1) * MathF.PI);
+        if (pulse > 0)
+        {
+            using var glow = new SolidBrush(Color.FromArgb((int)(pulse * 56), status.Color));
+            g.FillEllipse(glow, left - pulse * 3, statusY + 3 - pulse * 3, 7 + pulse * 6, 7 + pulse * 6);
+        }
+        g.FillEllipse(status, left, statusY + 3, 7, 7);
+        g.DrawString(_status, detail, status, left + 12, statusY);
+        DrawMonitorSummary(g, left, summaryY);
+        DrawCompactResponses(g, left, statusY + 20, summaryY - 4, ShowResponseSheen ? Math.Clamp(age / ResponseSheenSeconds, 0, 1) : 1);
+    }
+
+    private void DrawMonitorSummary(Graphics g, int left, int top)
+    {
+        string average = _session.Statistics.AverageLatency is double latency ? $"{latency:0} ms" : "—";
+        using var summaryFont = PaintInterface(LogicalWidth < 150 ? 8f : 9.5f);
+        using var muted = new SolidBrush(_theme.Muted);
+        using var format = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        int summaryWidth = LogicalWidth - 2 * left;
+        string summary = $"{average} avg · {_session.Statistics.LossPercent:0}% loss · {_intervalSeconds}s interval";
+        if (g.MeasureString(summary, summaryFont).Width > summaryWidth)
+            summary = $"{average} · {_session.Statistics.LossPercent:0}% · {_intervalSeconds}s";
+        g.DrawString(summary, summaryFont, muted, new RectangleF(left, top, summaryWidth, 17), format);
+    }
+
+    private void DrawCompactResponses(Graphics g, int left, int top, int bottom, float animation)
+    {
+        const int rowHeight = 17;
+        int count = Math.Min(_events.Count, (bottom - top) / rowHeight);
+        if (count <= 0 || _events.Count == 0) return;
+
+        int width = LogicalWidth - 2 * left;
+        using var font = PaintInterface(8.5f);
+        using var valueFont = PaintInterface(8.5f, FontStyle.Bold);
+        using var muted = new SolidBrush(_theme.Muted);
+        bool showTime = ShowResponseTimestamps;
+        using var alignment = new StringFormat
+        {
+            Alignment = showTime ? StringAlignment.Far : StringAlignment.Near,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        for (int index = 0; index < count; index++)
+        {
+            var sample = _events[^(index + 1)];
+            var bounds = new RectangleF(left, top + index * rowHeight, width, rowHeight);
+            Color color = sample.Success ? _theme.Online : _theme.Offline;
+            var highlightBounds = new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height - 1);
+            using var highlight = new SolidBrush(Color.FromArgb(21, color));
+            g.FillRectangle(highlight, highlightBounds);
+            DrawResponseSheen(g, highlightBounds, animation * count - index, color);
+            if (showTime)
+                g.DrawString(sample.Time.ToString("HH:mm:ss"), font, muted, bounds.X + 3, bounds.Y);
+            using var result = new SolidBrush(DrawingTools.Mix(color, _theme.Foreground, .35f));
+            if (!showTime) bounds.X += 3;
+            bounds.Width -= 3;
+            g.DrawString(sample.Success ? $"{sample.Latency} ms" : "Timeout",
+                valueFont, result, bounds, alignment);
+        }
+    }
+
+    private void DrawMonitor(Graphics g)
+    {
+        using var titleFont = PaintRoyal(16f, FontStyle.Bold);
+        using var statusFont = PaintInterface(9.5f, FontStyle.Bold);
+        using var foreground = new SolidBrush(_theme.Foreground);
         Color stateColor = _status == "Online" ? _theme.Online : _status == "Offline" ? _theme.Offline : _theme.Muted;
         using var state = new SolidBrush(stateColor);
 
-        g.DrawString(_target, titleFont, foreground, 22, 19);
+        using var titleFormat = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        g.DrawString(_target, titleFont, foreground, new RectangleF(22, 14, LogicalWidth - 148, 30), titleFormat);
         string statusText = _status.ToUpperInvariant();
         SizeF statusSize = g.MeasureString(statusText, statusFont);
         float statusY = 48;
-        float statusX = Width - 20 - statusSize.Width;
+        float statusX = LogicalWidth - 20 - statusSize.Width;
         g.FillEllipse(state, statusX - 13, statusY + 5, 8, 8);
         g.DrawString(statusText, statusFont, state, statusX, statusY);
-        float firstY = 82;
-        float statsLabelY = Height - 130;
-        float statsValueY = Height - 112;
-        DrawResponseStream(g, cardColor, firstY, statsLabelY - 6);
-
-        var good = _history.Where(x => x.HasValue).Select(x => x!.Value).ToArray();
-        string average = good.Length == 0 ? "—" : $"{good.Average():0} ms";
-        string loss = _attempts == 0 ? "0%" : $"{_failures * 100.0 / _attempts:0}%";
-        string[] labels = ["AVERAGE", "PACKET LOSS", "INTERVAL"];
-        string[] values = [average, loss, $"{_intervalSeconds}s"];
-        for (int i = 0; i < 3; i++)
-        {
-            float center = Width * (i + 1) / 4f;
-            DrawCentered(g, labels[i], smallFont, muted, center, statsLabelY);
-            DrawCentered(g, values[i], valueFont, foreground, center, statsValueY);
-        }
+        float firstY = LogicalHeight < 260 ? 66 : 82;
+        DrawResponseStream(g, firstY, LogicalHeight - 108);
         DrawChart(g);
+        DrawMonitorSummary(g, 18, FooterBounds().Address.Top - 25);
     }
 
-    private void DrawResponseStream(Graphics g, Color cardColor, float firstY, float bottomY)
+    private void DrawResponseStream(Graphics g, float firstY, float bottomY)
     {
         if (_events.Count == 0) return;
-        float rowHeight = Height < 340 ? 26 : 30;
+        float rowHeight = LogicalHeight < 260 ? 19 : LogicalHeight < 340 ? 26 : 30;
         int maxRows = Math.Max(1, (int)Math.Floor((bottomY - firstY) / rowHeight));
         var visible = _events.TakeLast(maxRows).Reverse().ToArray();
         long latencyScale = Math.Max(10,
@@ -1425,39 +1990,37 @@ internal sealed class MonitorCard : Control
         float eased = animation * animation * animation *
             (animation * (animation * 6 - 15) + 10);
         float pulse = MathF.Sin(animation * MathF.PI);
-        using var timeFont = Typography.Interface(8.5f);
-        using var valueFont = Typography.Interface(8.5f, FontStyle.Bold);
+        using var timeFont = PaintInterface(8.5f);
+        using var valueFont = PaintInterface(8.5f, FontStyle.Bold);
 
+        float sheenAnimation = ShowResponseSheen ? Math.Clamp((float)(age / ResponseSheenSeconds), 0, 1) : 1;
+        var streamBounds = g.Save();
+        g.SetClip(new RectangleF(0, firstY, LogicalWidth, bottomY - firstY), CombineMode.Intersect);
         for (int index = 0; index < visible.Length; index++)
         {
             PingEvent item = visible[index];
             bool newest = index == 0;
             Color eventColor = item.Success ? _theme.Online : _theme.Offline;
             float rowY = firstY + index * rowHeight;
-            if (!newest && animation < 1) rowY -= rowHeight * (1 - eased);
-            if (newest && animation < 1) rowY -= 7 * (1 - eased);
+            rowY -= rowHeight * (1 - eased);
             float slide = newest ? 8 * (1 - eased) : 0;
             float rowX = 22 + slide;
-            float rowWidth = Math.Max(120, Width - 44 - slide);
-            int opacity = newest ? (int)(38 + 217 * eased) : 220;
+            float rowWidth = Math.Max(120, LogicalWidth - 44 - slide);
+            int opacity = newest ? (int)(38 + 217 * eased) : 255;
 
             using (var rowPath = DrawingTools.Rounded(
                 new RectangleF(rowX, rowY + 1, rowWidth, rowHeight - 3), 8))
-            using (var rowFill = new SolidBrush(Color.FromArgb(newest ? (int)(8 + 18 * eased) : 8, eventColor)))
+            using (var rowFill = new SolidBrush(Color.FromArgb(22, eventColor)))
             {
                 g.FillPath(rowFill, rowPath);
 
-                if (newest && animation < 1)
+                float sheenProgress = sheenAnimation * visible.Length - index;
+                if (sheenProgress is > 0 and < 1)
                 {
-                    float sheenWidth = Math.Min(110, rowWidth * .28f);
-                    float sheenX = rowX - sheenWidth + (rowWidth + sheenWidth * 2) * eased;
-                    var sheenRect = new RectangleF(sheenX, rowY + 1, sheenWidth, rowHeight - 3);
-                    using var sheen = new LinearGradientBrush(sheenRect,
-                        Color.FromArgb(0, eventColor), Color.FromArgb((int)(24 * pulse), eventColor),
-                        LinearGradientMode.Horizontal);
                     var saved = g.Save();
-                    g.SetClip(rowPath);
-                    g.FillRectangle(sheen, sheenRect);
+                    g.SetClip(rowPath, CombineMode.Intersect);
+                    DrawResponseSheen(g, new RectangleF(rowX, rowY + 1, rowWidth, rowHeight - 3),
+                        sheenProgress, eventColor);
                     g.Restore(saved);
                 }
             }
@@ -1473,12 +2036,15 @@ internal sealed class MonitorCard : Control
                     rippleRadius * 2, rippleRadius * 2);
             }
 
-            using var timeBrush = new SolidBrush(Color.FromArgb(opacity, _theme.Muted));
             using var valueBrush = new SolidBrush(Color.FromArgb(opacity, eventColor));
-            var timeRect = new RectangleF(rowX + 22, rowY + 4, 78, rowHeight - 7);
-            g.DrawString(item.Time.ToString("HH:mm:ss"), timeFont, timeBrush, timeRect);
+            if (ShowResponseTimestamps)
+            {
+                using var timeBrush = new SolidBrush(Color.FromArgb(opacity, _theme.Muted));
+                var timeRect = new RectangleF(rowX + 22, rowY + 1, 78, rowHeight - 2);
+                g.DrawString(item.Time.ToString("HH:mm:ss"), timeFont, timeBrush, timeRect);
+            }
 
-            float trackLeft = rowX + 101;
+            float trackLeft = rowX + (ShowResponseTimestamps ? 101 : 23);
             float trackRight = rowX + rowWidth - 67;
             float trackWidth = Math.Max(24, trackRight - trackLeft);
             using var track = new Pen(Color.FromArgb(38, _theme.Muted), 1.2f)
@@ -1513,154 +2079,110 @@ internal sealed class MonitorCard : Control
             var valueRect = new RectangleF(rowX + rowWidth - 64, rowY, 58, rowHeight - 2);
             g.DrawString(value, valueFont, valueBrush, valueRect, alignment);
         }
+        g.Restore(streamBounds);
     }
 
-    private static void DrawCentered(Graphics g, string text, Font font, Brush brush, float centerX, float y)
+    private static void DrawResponseSheen(Graphics g, RectangleF row, float progress, Color accent)
     {
-        var size = g.MeasureString(text, font);
-        g.DrawString(text, font, brush, centerX - size.Width / 2, y);
+        if (progress is <= 0 or >= 1) return;
+        float width = Math.Max(1, row.Width * .55f);
+        var sweep = new RectangleF(row.Left - width + (row.Width + width) * progress, row.Top, width, row.Height);
+        var visible = RectangleF.Intersect(row, sweep);
+        if (visible.Width <= 0) return;
+
+        using var sheen = new LinearGradientBrush(sweep, Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal)
+        {
+            InterpolationColors = new ColorBlend
+            {
+                Positions = [0, .4f, .58f, 1],
+                Colors = [Color.FromArgb(0, accent), Color.FromArgb(85, accent),
+                    Color.FromArgb(145, Color.White), Color.FromArgb(0, accent)]
+            }
+        };
+        g.FillRectangle(sheen, visible);
     }
 
     private void DrawChart(Graphics g)
     {
-        if (_history.Count < 2) return;
-        var data = _history.TakeLast(30).ToArray();
-        long max = Math.Max(1, data.Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(1).Max());
-        float left = 24, right = Width - 24, top = Height - 87, bottom = Height - 68;
-        var points = data.Select((value, i) => new PointF(
-            left + i * (right - left) / Math.Max(1, data.Length - 1),
-            value.HasValue ? bottom - value.Value / (float)max * (bottom - top) : bottom)).ToArray();
-        using var fillPath = new GraphicsPath();
-        fillPath.AddLines(points);
-        fillPath.AddLine(points[^1], new PointF(right, bottom));
-        fillPath.AddLine(new PointF(right, bottom), new PointF(left, bottom));
-        fillPath.CloseFigure();
-        using var area = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .12f));
-        using var line = new Pen(_theme.Accent, 1.8f) { LineJoin = LineJoin.Round };
-        g.FillPath(area, fillPath);
-        g.DrawLines(line, points);
-    }
+        const int capacity = 30;
+        var samples = _history.TakeLast(capacity + 1).ToArray();
+        if (samples.Length == 0) return;
 
-    private void DrawTopology(Graphics g)
-    {
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        float centerX = Width / 2f;
-        float centerY = Math.Max(82, (Height - 62) / 2f);
-        float spanX = Math.Min(175, Math.Max(105, Width * .29f));
-        float spanY = Math.Min(90, Math.Max(52, (Height - 120) * .22f));
-        PointF[] points =
-        [
-            new(centerX, centerY), new(centerX - spanX, centerY - spanY * .52f),
-            new(centerX - spanX * .82f, centerY + spanY),
-            new(centerX + spanX * .78f, centerY - spanY),
-            new(centerX + spanX, centerY + spanY * .56f)
-        ];
+        float time = (float)((_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds) / .72);
+        float progress = Math.Clamp(time, 0, 1);
+        progress = progress * progress * (3 - 2 * progress);
 
-        for (int i = 1; i < points.Length; i++)
+        long currentMax = samples.TakeLast(capacity).Max() ?? 1;
+        long previousMax = samples.Length > 1 ? samples.SkipLast(1).Max() ?? 1 : currentMax;
+        float scale = Math.Max(1, previousMax + (currentMax - previousMax) * progress);
+        float left = 24, right = LogicalWidth - 24, top = LogicalHeight - 102, bottom = LogicalHeight - 76;
+        float step = (right - left) / (capacity - 1);
+        var saved = g.Save();
+        g.SetClip(new RectangleF(left, top - 3, right - left + 3, bottom - top + 6), CombineMode.Intersect);
+        using var stroke = new Pen(_theme.Accent, 1.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var dot = new SolidBrush(_theme.Accent);
+        using var fill = new LinearGradientBrush(new PointF(0, top), new PointF(0, bottom),
+            Color.FromArgb(44, _theme.Accent), Color.FromArgb(0, _theme.Accent));
+
+        var curve = new List<PointF>(capacity * 6);
+        void FinishSegment()
         {
-            using var glow = new Pen(Color.FromArgb(24, _theme.Network), 4.2f)
-            { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            using var link = new Pen(DrawingTools.Mix(_theme.Card, _theme.Network, .36f), 1.05f)
-            { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawLine(glow, points[0], points[i]);
-            g.DrawLine(link, points[0], points[i]);
-        }
-
-        for (int i = 1; i < points.Length; i++)
-        {
-            using var halo = new SolidBrush(Color.FromArgb(18, _theme.Network));
-            using var node = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Network, .07f));
-            using var outline = new Pen(DrawingTools.Mix(_theme.Card, _theme.Network, .66f), 1.1f);
-            g.FillEllipse(halo, points[i].X - 25, points[i].Y - 25, 50, 50);
-            g.FillEllipse(node, points[i].X - 20, points[i].Y - 20, 40, 40);
-            g.DrawEllipse(outline, points[i].X - 20, points[i].Y - 20, 40, 40);
-            DrawDevice(g, i, points[i], outline);
-        }
-
-        float pulse = .5f + .5f * MathF.Sin(_phase * MathF.PI * 2);
-        float pulseRadius = 33 + pulse * 4;
-        using (var pulsePen = new Pen(Color.FromArgb((int)(18 + pulse * 25), _theme.Network), 1.2f))
-            g.DrawEllipse(pulsePen, centerX - pulseRadius, centerY - pulseRadius,
-                pulseRadius * 2, pulseRadius * 2);
-        using (var switchPath = DrawingTools.Rounded(new RectangleF(centerX - 29, centerY - 19, 58, 38), 9))
-        using (var switchFill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Network, .09f)))
-        using (var switchPen = new Pen(DrawingTools.Mix(_theme.Card, _theme.Network, .69f), 1.1f))
-        {
-            g.FillPath(switchFill, switchPath);
-            g.DrawPath(switchPen, switchPath);
-        }
-        using var dotBrush = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Network, .78f));
-        for (int i = -15; i <= 15; i += 10) g.FillEllipse(dotBrush, centerX + i - 2, centerY + 4, 4, 4);
-
-        for (int i = 1; i < points.Length; i++)
-        {
-            float cycle = (_phase + i * .21f) % 1f;
-            bool inbound = i % 2 == 0;
-            float progress = inbound ? 1 - cycle : cycle;
-            float visibility = MathF.Sin(cycle * MathF.PI);
-            PointF packet = LinearPoint(points[0], points[i], progress);
-            for (int trailIndex = 4; trailIndex >= 1; trailIndex--)
+            if (curve.Count == 0) return;
+            PointF start = curve[0], end = curve[^1];
+            if (curve.Count == 1)
+                g.FillEllipse(dot, end.X - 1.5f, end.Y - 1.5f, 3, 3);
+            else
             {
-                float offset = trailIndex * .014f;
-                float trailProgress = inbound
-                    ? Math.Min(1, progress + offset)
-                    : Math.Max(0, progress - offset);
-                PointF trailPoint = LinearPoint(points[0], points[i], trailProgress);
-                int alpha = (int)(visibility * (38 - trailIndex * 6));
-                float radius = 1.8f - trailIndex * .18f;
-                using var trailBrush = new SolidBrush(Color.FromArgb(Math.Max(0, alpha), _theme.Network));
-                g.FillEllipse(trailBrush, trailPoint.X - radius, trailPoint.Y - radius, radius * 2, radius * 2);
+                g.FillPolygon(fill, [.. curve, new PointF(end.X, bottom), new PointF(start.X, bottom)]);
+                g.DrawLines(stroke, curve.ToArray());
             }
-            using var packetGlow = new SolidBrush(Color.FromArgb((int)(visibility * 48), _theme.Network));
-            using var packetCore = new SolidBrush(Color.FromArgb((int)(visibility * 220), _theme.Accent));
-            g.FillEllipse(packetGlow, packet.X - 5, packet.Y - 5, 10, 10);
-            g.FillEllipse(packetCore, packet.X - 2.2f, packet.Y - 2.2f, 4.4f, 4.4f);
+            curve.Clear();
         }
-    }
 
-    private static PointF LinearPoint(PointF start, PointF end, float amount)
-    {
-        return new PointF(
-            start.X + (end.X - start.X) * amount,
-            start.Y + (end.Y - start.Y) * amount);
-    }
+        for (int index = 0; index < samples.Length; index++)
+        {
+            if (samples[index] is not long latency)
+            {
+                FinishSegment();
+                continue;
+            }
+            bool newest = index == samples.Length - 1;
+            float x = right - (samples.Length - 1 - index) * step;
+            float y = bottom - Math.Clamp(latency / scale, 0, 1) * (bottom - top);
+            if (!newest) x += step * (1 - progress);
+            else if (curve.Count > 0)
+                y = curve[^1].Y + (y - curve[^1].Y) * progress;
 
-    private static void DrawDevice(Graphics g, int index, PointF p, Pen pen)
-    {
-        if (index == 1)
-        {
-            g.DrawRectangle(pen, p.X - 9, p.Y - 7, 18, 12);
-            g.DrawLine(pen, p.X, p.Y + 5, p.X, p.Y + 9);
-            g.DrawLine(pen, p.X - 5, p.Y + 9, p.X + 5, p.Y + 9);
+            if (curve.Count == 0)
+            {
+                curve.Add(new PointF(x, y));
+                continue;
+            }
+            PointF previous = curve[^1];
+            if (x - previous.X < .1f) continue;
+            for (int subdivision = 1; subdivision <= 6; subdivision++)
+            {
+                float t = subdivision / 6f;
+                float eased = t * t * (3 - 2 * t);
+                curve.Add(new PointF(previous.X + (x - previous.X) * t, previous.Y + (y - previous.Y) * eased));
+            }
         }
-        else if (index == 2)
-        {
-            g.DrawRectangle(pen, p.X - 10, p.Y - 8, 20, 7);
-            g.DrawRectangle(pen, p.X - 10, p.Y + 2, 20, 7);
-        }
-        else if (index == 3)
-        {
-            g.DrawRectangle(pen, p.X - 10, p.Y - 8, 20, 16);
-            g.DrawLine(pen, p.X - 6, p.Y - 3, p.X + 6, p.Y - 3);
-            g.DrawLine(pen, p.X + 6, p.Y + 3, p.X - 6, p.Y + 3);
-        }
-        else
-        {
-            g.DrawEllipse(pen, p.X - 10, p.Y - 10, 20, 20);
-            g.DrawEllipse(pen, p.X - 5, p.Y - 10, 10, 20);
-            g.DrawLine(pen, p.X - 9, p.Y, p.X + 9, p.Y);
-        }
+        FinishSegment();
+        g.Restore(saved);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            _pingTimer.Stop();
-            _animationTimer.Stop();
-            _pingTimer.Dispose();
-            _animationTimer.Dispose();
+            _responseAnimationTimer.Dispose();
+            _session.Changed -= SessionChanged;
+            _session.Dispose();
             _toolTips.Dispose();
+            _addressFont.Dispose();
+            _actionFont.Dispose();
+            _compactAddressFont.Dispose();
+            _compactActionFont.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -31,6 +31,17 @@ internal static class Program
   var duplicate = UpdateChecker.ParseRelease(new() {TagName="v9.0.0",HtmlUrl=UpdateChecker.ReleasePrefix+"tag/v9.0.0",Assets=[Asset(),Asset()]});
   if(duplicate.Asset is not null) throw new Exception("Ambiguous release accepted");
   Console.WriteLine("PASS official URL validation, asset selection, version parsing and cleanup");
+  var netAsset = new GitHubReleaseAsset { Name="NetPing-v9.0.0-win-x64.exe", Size=bytes.Length, Digest=digest,
+    DownloadUrl=UpdateChecker.ReleasePrefix+"download/v9.0.0/NetPing-v9.0.0-win-x64.exe" };
+  var transition = UpdateChecker.ParseRelease(new() {TagName="v9.0.0",HtmlUrl=UpdateChecker.ReleasePrefix+"tag/v9.0.0",Assets=[Asset(),netAsset]});
+  if(!ReferenceEquals(transition.Asset,netAsset)) throw new Exception("NetPing transition asset was not preferred");
+  Console.WriteLine("PASS current client prefers NetPing over legacy bridge");
+  var ambiguousCurrent = UpdateChecker.ParseRelease(new() {TagName="v9.0.0",HtmlUrl=UpdateChecker.ReleasePrefix+"tag/v9.0.0",Assets=[Asset(),netAsset,netAsset]});
+  if(ambiguousCurrent.Asset is not null) throw new Exception("Duplicate NetPing assets must not fall back to bridge");
+  Console.WriteLine("PASS duplicate NetPing assets fail closed");
+  var legacyCandidates = new[] {Asset(),netAsset}.Where(a=>a.Name.StartsWith("PulsePing",StringComparison.OrdinalIgnoreCase) && a.Name.EndsWith("win-x64.exe",StringComparison.OrdinalIgnoreCase)).ToArray();
+  if(legacyCandidates.Length != 1) throw new Exception("Legacy asset naming transition is ambiguous");
+  Console.WriteLine("PASS transition leaves exactly one legacy-named asset");
   if(args.Contains("--live"))
   {
    var live=await UpdateChecker.CheckAsync(CancellationToken.None);

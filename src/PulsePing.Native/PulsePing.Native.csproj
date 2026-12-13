@@ -3,15 +3,17 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>PulsePing</AssemblyName>
+    <AssemblyName>NetPing</AssemblyName>
     <RootNamespace>PulsePingNative</RootNamespace>
-    <Product>PulsePing Network Monitor</Product>
+    <Product>Netping Pro Network Monitor</Product>
+    <AssemblyTitle>Netping Pro</AssemblyTitle>
     <Authors>Shubham Kasar</Authors>
     <Company>Shubham Kasar</Company>
-    <Description>Native Windows multi-host ICMP monitoring application.</Description>
-    <Version>1.0.4</Version>
+    <Description>Netping Pro native Windows multi-host ICMP monitoring application.</Description>
+    <Version>2.0.1</Version>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ishubhamkasar/PulsePing</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -26,5 +28,24 @@
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
+    <!-- Store builds redirect intermediates; never compile a previous local build's generated files. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DistributionChannel)' == 'Store'">
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LegacyUpdateBridge)' == 'true'">
+    <!-- Old installed updaters require this exact product identity. UI remains NetPing. -->
+    <Product>PulsePing Network Monitor</Product>
+  </PropertyGroup>
+  <Target Name="RejectStoreBridge" BeforeTargets="PrepareForBuild" Condition="'$(LegacyUpdateBridge)' == 'true' and '$(DistributionChannel)' == 'Store'">
+    <Error Text="The legacy update bridge is standalone-only." />
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="../../packaging/Store/Branding/AppLogo.png" LogicalName="NetPing.AppLogo.png" />
+  </ItemGroup>
+  <Target Name="ValidateDistributionChannel" BeforeTargets="PrepareForBuild"
+          Condition="'$(DistributionChannel)' != '' and '$(DistributionChannel)' != 'Store' and '$(DistributionChannel)' != 'Standalone'">
+    <Error Text="DistributionChannel must be Store or Standalone." />
+  </Target>
 </Project>
