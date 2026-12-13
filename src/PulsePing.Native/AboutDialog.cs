@@ -103,31 +103,25 @@ internal sealed class AboutDialog : Form
         _tiles.Add(privacy);
         AddRow(privacy);
 
-        _credits = new CreditsCard(theme) { Dock = DockStyle.Top, Height = 118, Margin = new Padding(0, 0, 0, 4) };
+        var website = new PillButton
+        {
+            Text = "Visit website", Glyph = "\uE774", Size = new Size(168, 40), Margin = Padding.Empty,
+            Font = Typography.Interface(10f, FontStyle.Bold), FillColor = theme.Accent,
+            HoverColor = theme.AccentHover, TextColor = Color.White,
+            BackColor = DrawingTools.Mix(theme.Card, theme.Accent, .035f),
+            AccessibleName = "Visit the Netping Pro website", AccessibleDescription = WebsiteUrl
+        };
+        website.Click += (_, _) => OpenWebsite();
+        _credits = new CreditsCard(theme, website) { Dock = DockStyle.Top, Height = 136, Margin = new Padding(0, 0, 0, 4) };
         AddRow(_credits);
 
         var footer = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1,
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1,
             Padding = new Padding(24, 12, 24, 16), Margin = Padding.Empty, BackColor = theme.Background
         };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var hint = new Label
-        {
-            Text = "Product page, screenshots and support on the KasarX website.",
-            Font = Typography.Interface(9f), ForeColor = theme.Muted, AutoSize = true,
-            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0), UseMnemonic = false
-        };
-        var website = new PillButton
-        {
-            Text = "Visit website", Glyph = "\uE774", Size = new Size(170, 40), Margin = new Padding(0, 0, 10, 0),
-            Font = Typography.Interface(10f, FontStyle.Bold), FillColor = theme.Accent,
-            HoverColor = theme.AccentHover, TextColor = Color.White, BackColor = theme.Background,
-            AccessibleName = "Visit the Netping Pro website", AccessibleDescription = WebsiteUrl
-        };
-        website.Click += (_, _) => OpenWebsite();
         var close = new PillButton
         {
             Text = "Close", Size = new Size(112, 40), Margin = Padding.Empty,
@@ -136,12 +130,11 @@ internal sealed class AboutDialog : Form
             BackColor = theme.Background, DialogResult = DialogResult.OK
         };
         new ToolTip().SetToolTip(website, WebsiteUrl);
-        footer.Controls.Add(hint, 0, 0);
-        footer.Controls.Add(website, 1, 0);
-        footer.Controls.Add(close, 2, 0);
+        footer.Controls.Add(close, 1, 0);
         root.Controls.Add(footer, 0, 2);
         AcceptButton = close;
         CancelButton = close;
+        ActiveControl = close;
 
         _viewport.ClientSizeChanged += (_, _) => FitContent();
         Shown += (_, _) =>
@@ -149,6 +142,8 @@ internal sealed class AboutDialog : Form
             Rectangle area = Screen.FromControl(this).WorkingArea;
             Size = new Size(Math.Min(Width, area.Width - 24), Math.Min(Height, area.Height - 24));
             FitContent();
+            ActiveControl = close;
+            _viewport.AutoScrollPosition = Point.Empty;
             _clock.Restart();
             _animationTimer.Start();
         };
@@ -274,43 +269,41 @@ internal sealed class AboutDialog : Form
                 DrawingTools.Mix(deep, _theme.Accent, .16f), DrawingTools.Mix(deep, _theme.Accent, .58f), 18f))
                 g.FillRectangle(back, 0, 0, w, h);
 
-            // Faint dot grid gives the banner depth without competing with the text.
-            using (var dot = new SolidBrush(Color.FromArgb(16, 255, 255, 255)))
-                for (float y = 12; y < h; y += 22)
-                    for (float x = 12; x < w; x += 22)
-                        g.FillEllipse(dot, x - 1, y - 1, 2, 2);
-
             float t = Time;
             var logoCenter = new PointF(92, h / 2f - 12);
 
-            // Glow behind the logo.
+            // A slow, soft light drifts across the right of the banner.
+            float drift = (float)Math.Sin(t * .35) * 40;
+            using (var lightPath = new GraphicsPath())
+            {
+                lightPath.AddEllipse(w - 330 + drift, -140, 420, 360);
+                using var light = new PathGradientBrush(lightPath)
+                {
+                    CenterColor = Alpha(DrawingTools.Mix(_theme.Accent, Color.White, .35f), .16f),
+                    SurroundColors = [Color.FromArgb(0, _theme.Accent)]
+                };
+                g.FillPath(light, lightPath);
+            }
+
+            DrawNetwork(g, w, h, t);
+
+            // Static glow and a single hairline ring frame the logo.
             using (var glowPath = new GraphicsPath())
             {
-                glowPath.AddEllipse(logoCenter.X - 130, logoCenter.Y - 130, 260, 260);
+                glowPath.AddEllipse(logoCenter.X - 110, logoCenter.Y - 110, 220, 220);
                 using var glow = new PathGradientBrush(glowPath)
                 {
-                    CenterColor = Alpha(DrawingTools.Mix(_theme.Accent, Color.White, .25f), .45f),
+                    CenterColor = Alpha(DrawingTools.Mix(_theme.Accent, Color.White, .2f), .32f),
                     SurroundColors = [Color.FromArgb(0, _theme.Accent)]
                 };
                 g.FillPath(glow, glowPath);
             }
+            float enter = Smooth(t / .5f);
+            using (var ring = new Pen(Alpha(Color.White, .14f * enter), 1f))
+                g.DrawEllipse(ring, logoCenter.X - 60, logoCenter.Y - 60, 120, 120);
 
-            // Ping rings ripple out from the logo, like echoes on a sonar.
-            for (int i = 0; i < 3; i++)
-            {
-                float p = (t / 2.7f + i / 3f) % 1f;
-                float radius = 50 + p * 170;
-                float alpha = (1 - p) * (1 - p) * .55f * Smooth(t / .8f);
-                using var ring = new Pen(Alpha(Color.FromArgb(190, 225, 255), alpha), 1.4f);
-                g.DrawEllipse(ring, logoCenter.X - radius, logoCenter.Y - radius, radius * 2, radius * 2);
-            }
-
-            DrawWave(g, w, h, t);
-
-            // Logo pops in, then breathes gently.
-            float enter = Smooth(t / .55f);
-            float breathe = 1 + (float)Math.Sin(t * 2.2) * .015f;
-            float size = 92 * (.82f + .18f * enter) * breathe;
+            // Logo fades in with a small settle, then stays still.
+            float size = 92 * (.96f + .04f * enter);
             if (_logo is not null)
             {
                 using var attributes = new System.Drawing.Imaging.ImageAttributes();
@@ -319,10 +312,9 @@ internal sealed class AboutDialog : Form
                 var dest = Rectangle.Round(new RectangleF(logoCenter.X - size / 2, logoCenter.Y - size / 2, size, size));
                 g.DrawImage(_logo, dest, 0, 0, _logo.Width, _logo.Height, GraphicsUnit.Pixel, attributes);
             }
-
-            // Title block slides in after the logo.
-            float text = Smooth((t - .15f) / .6f);
-            float offset = (1 - text) * 14;
+            // Title block fades up once, shortly after the logo.
+            float text = Smooth((t - .12f) / .5f);
+            float offset = (1 - text) * 8;
             float left = 172;
             using var title = Pixel("Segoe UI Variable Display", 28f, FontStyle.Bold);
             using var tagline = Pixel("Segoe UI Variable Text", 11.5f);
@@ -336,8 +328,8 @@ internal sealed class AboutDialog : Form
             g.DrawString("Real-time network monitoring for Windows", tagline, taglineBrush,
                 new RectangleF(left + offset, top + 50, w - left - 20, 24), format);
 
-            float pills = Smooth((t - .35f) / .6f);
-            float pillX = left + (1 - pills) * 14;
+            float pills = Smooth((t - .28f) / .5f);
+            float pillX = left + (1 - pills) * 8;
             float pillY = top + 84;
             pillX = DrawPill(g, pillX, pillY, $"Version {UpdateChecker.CurrentVersionText}", pills, strong: true);
             pillX = DrawPill(g, pillX + 8, pillY, DistributionChannel.AllowsGitHubUpdates ? "Direct download" : "Microsoft Store", pills, strong: false);
@@ -362,43 +354,65 @@ internal sealed class AboutDialog : Form
             return rect.Right;
         }
 
-        // A latency trace scrolls along the bottom of the banner, with a pulse every few hundred pixels.
-        private static void DrawWave(Graphics g, float w, float h, float t)
+        // Router nodes on the right of the banner, as offsets from the right edge, linked to their neighbours.
+        private static readonly PointF[] Nodes =
+        [
+            new(42, 38), new(112, 66), new(68, 122), new(162, 142), new(30, 186), new(122, 198),
+            new(210, 98), new(244, 196), new(196, 30), new(268, 214), new(300, 34)
+        ];
+        private static readonly (int A, int B)[] Links = BuildLinks();
+
+        private static (int, int)[] BuildLinks()
         {
-            float baseLine = h - 30;
-            var points = new List<PointF>();
-            for (float x = 0; x <= w + 4; x += 3)
-            {
-                float u = x + t * 70;
-                float y = (float)(Math.Sin(u / 37f) * 2.2 + Math.Sin(u / 13f) * .9);
-                float beat = u % 230 - 115;
-                y -= 22f * (float)Math.Exp(-(beat * beat) / 34f);
-                y += 9f * (float)Math.Exp(-((beat - 9) * (beat - 9)) / 22f);
-                points.Add(new PointF(x, baseLine + y));
-            }
-            var span = new RectangleF(0, 0, Math.Max(1, w), 1);
-            float reveal = Smooth(t / 1.1f);
-            using var fade = new LinearGradientBrush(span, Color.Transparent, Color.Transparent, 0f)
-            {
-                InterpolationColors = new ColorBlend
+            var links = new List<(int, int)>();
+            for (int a = 0; a < Nodes.Length; a++)
+                for (int b = a + 1; b < Nodes.Length; b++)
                 {
-                    Colors =
-                    [
-                        Color.FromArgb(0, 120, 220, 255),
-                        Alpha(Color.FromArgb(120, 220, 255), .75f * reveal),
-                        Alpha(Color.FromArgb(160, 235, 255), .9f * reveal),
-                        Color.FromArgb(0, 120, 220, 255)
-                    ],
-                    Positions = [0f, .35f, .8f, 1f]
+                    float dx = Nodes[a].X - Nodes[b].X, dy = Nodes[a].Y - Nodes[b].Y;
+                    if (dx * dx + dy * dy < 100 * 100) links.Add((a, b));
                 }
-            };
-            var trace = points.ToArray();
-            using (var glow = new Pen(Color.FromArgb((int)(22 * reveal), 120, 220, 255), 7f) { LineJoin = LineJoin.Round })
-                g.DrawLines(glow, trace);
-            using var line = new Pen(fade, 1.6f) { LineJoin = LineJoin.Round };
-            g.DrawLines(line, trace);
+            return links.ToArray();
         }
 
+        // A quiet network map drifts slowly; one packet at a time travels a link.
+        private static void DrawNetwork(Graphics g, float w, float h, float t)
+        {
+            float reveal = Smooth((t - .2f) / 1.2f);
+            if (reveal <= 0) return;
+            var points = new PointF[Nodes.Length];
+            for (int i = 0; i < Nodes.Length; i++)
+            {
+                double period = 7 + i % 4 * 1.3;
+                points[i] = new PointF(
+                    w - Nodes[i].X + (float)Math.Sin(t * Math.PI * 2 / period + i) * 3,
+                    Nodes[i].Y * h / 232f + (float)Math.Cos(t * Math.PI * 2 / (period + 2) + i * .7) * 3);
+            }
+            Color line = Color.FromArgb(170, 205, 255);
+            foreach (var (a, b) in Links)
+            {
+                using var pen = new Pen(Alpha(line, .16f * reveal), 1f);
+                g.DrawLine(pen, points[a], points[b]);
+            }
+            foreach (var point in points)
+            {
+                using var halo = new SolidBrush(Alpha(line, .1f * reveal));
+                g.FillEllipse(halo, point.X - 5, point.Y - 5, 10, 10);
+                using var node = new SolidBrush(Alpha(Color.White, .55f * reveal));
+                g.FillEllipse(node, point.X - 2, point.Y - 2, 4, 4);
+            }
+            if (Links.Length == 0) return;
+            const float hop = 2.6f;
+            int index = (int)(t / hop) * 7 % Links.Length;
+            float progress = Smooth(t % hop / hop * 1.25f);
+            var (from, to) = Links[index];
+            var packet = new PointF(points[from].X + (points[to].X - points[from].X) * progress,
+                points[from].Y + (points[to].Y - points[from].Y) * progress);
+            float glowAlpha = (float)Math.Sin(Math.Min(1f, progress) * Math.PI) * reveal;
+            using (var glow = new SolidBrush(Alpha(Color.FromArgb(150, 220, 255), .28f * glowAlpha)))
+                g.FillEllipse(glow, packet.X - 7, packet.Y - 7, 14, 14);
+            using var core = new SolidBrush(Alpha(Color.White, .9f * glowAlpha));
+            g.FillEllipse(core, packet.X - 2.5f, packet.Y - 2.5f, 5, 5);
+        }
         protected override void Dispose(bool disposing)
         {
             if (disposing) _logo?.Dispose();
@@ -506,18 +520,41 @@ internal sealed class AboutDialog : Form
 
     private sealed class CreditsCard : Control
     {
+        private const float TopBand = 88;
         private readonly AppTheme _theme;
+        private readonly Control _action;
+        private bool _hovered;
+        private float _turn;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public float Time { get; set; }
 
-        public CreditsCard(AppTheme theme)
+        public CreditsCard(AppTheme theme, Control action)
         {
             _theme = theme;
-            AccessibleRole = AccessibleRole.StaticText;
-            AccessibleName = "Created and developed by Shubham Kasar. Publisher: Shubham Kasar. © 2026 Shubham Kasar. All rights reserved.";
+            _action = action;
+            AccessibleRole = AccessibleRole.Grouping;
+            AccessibleName = "Created by KasarX. Publisher: Shubham Kasar. © 2026 Shubham Kasar. All rights reserved.";
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = theme.Background;
+            Controls.Add(action);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            // Stay "hovered" while the pointer is over the website button inside the card.
+            _hovered = ClientRectangle.Contains(PointToClient(Cursor.Position));
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            float scale = DeviceDpi / 96f;
+            _action.Location = new Point(
+                Width - _action.Width - (int)Math.Round(24 * scale),
+                (int)Math.Round((TopBand * scale - _action.Height) / 2f + 6 * scale));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -529,17 +566,18 @@ internal sealed class AboutDialog : Form
             g.ScaleTransform(scale, scale);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            float r = Smooth((Time - .75f) / .6f);
+            float r = Smooth((Time - .6f) / .5f);
+            if (_action.Visible != r > .5f) _action.Visible = r > .5f;
             if (r <= 0) return;
             Color Fade(Color color) => DrawingTools.Mix(_theme.Background, color, r);
 
-            var rect = new RectangleF(.5f, .5f + (1 - r) * 10, w - 1, h - 1);
+            var rect = new RectangleF(.5f, .5f, w - 1, h - 1);
+            Color card = DrawingTools.Mix(_theme.Card, _theme.Accent, .035f);
             using (var path = DrawingTools.Rounded(rect, 12))
             {
-                using var fill = new LinearGradientBrush(rect,
-                    Fade(DrawingTools.Mix(_theme.Card, _theme.Accent, .1f)), Fade(_theme.Card), 0f);
+                using var fill = new SolidBrush(Fade(card));
                 g.FillPath(fill, path);
-                using var border = new Pen(Fade(DrawingTools.Mix(_theme.Border, _theme.Accent, .25f)));
+                using var border = new Pen(Fade(_theme.Border));
                 g.DrawPath(border, path);
             }
 
@@ -547,31 +585,71 @@ internal sealed class AboutDialog : Form
             using var small = Pixel("Segoe UI Variable Text", 9f);
             using var muted = new SolidBrush(Fade(_theme.Muted));
             var format = StringFormat.GenericTypographic;
-            g.DrawString("CREATED AND DEVELOPED BY", caption, muted, rect.X + 22, rect.Y + 18, format);
+            g.DrawString("CREATED BY", caption, muted, rect.X + 24, rect.Y + 20, format);
+            DrawWordmark(g, new PointF(rect.X + 22, rect.Y + 38), r);
 
-            // The name carries a slow light sweep, a signature touch kept from the original About window.
-            using var nameFamily = new FontFamily("Segoe UI Variable Display");
-            using var letters = new GraphicsPath();
-            letters.AddString("Shubham Kasar", nameFamily, (int)FontStyle.Bold, 30f, new PointF(rect.X + 20, rect.Y + 36), format);
-            using (var nameBrush = new SolidBrush(Fade(_theme.Foreground))) g.FillPath(nameBrush, letters);
-            RectangleF bounds = letters.GetBounds();
-            var state = g.Save();
-            g.SetClip(letters, CombineMode.Intersect);
-            float phase = (Time * .22f) % 1f;
-            float x = bounds.Left - 50 + (bounds.Width + 100) * phase;
-            using (var sweep = new LinearGradientBrush(new RectangleF(x - 26, 0, 52, 1), Color.Transparent, Color.Transparent, 0f)
+            using (var divider = new Pen(Fade(_theme.Border)))
+                g.DrawLine(divider, rect.X + 24, rect.Y + TopBand + 8, rect.Right - 24, rect.Y + TopBand + 8);
+            using var rights = (StringFormat)StringFormat.GenericTypographic.Clone();
+            rights.Trimming = StringTrimming.EllipsisCharacter;
+            rights.FormatFlags |= StringFormatFlags.NoWrap;
+            g.DrawString("Publisher: Shubham Kasar   ·   © 2026 Shubham Kasar. All rights reserved.", small, muted,
+                new RectangleF(rect.X + 24, rect.Y + TopBand + 20, rect.Width - 48, 20), rights);
+        }
+
+        // "Kasar" in the text colour with an aurora-gradient X, matching the KasarX website wordmark.
+        // The X makes a quarter turn while the card is hovered, as it does on the site.
+        private void DrawWordmark(Graphics g, PointF origin, float reveal)
+        {
+            _turn += ((_hovered ? 1f : 0f) - _turn) * .18f;
+            using var family = new FontFamily("Segoe UI Variable Display");
+            const float size = 36f;
+            var format = StringFormat.GenericTypographic;
+            using var kasar = new GraphicsPath();
+            kasar.AddString("Kasar", family, (int)FontStyle.Bold, size, origin, format);
+            RectangleF kasarBounds = kasar.GetBounds();
+            using (var brush = new SolidBrush(DrawingTools.Mix(_theme.Background, _theme.Foreground, reveal)))
+                g.FillPath(brush, kasar);
+
+            using var x = new GraphicsPath();
+            x.AddString("X", family, (int)FontStyle.Bold, size, new PointF(kasarBounds.Right + size * .01f, origin.Y), format);
+            RectangleF xBounds = x.GetBounds();
+            var center = new PointF(xBounds.X + xBounds.Width / 2, xBounds.Y + xBounds.Height / 2);
+            // Overshoot easing, like the site's cubic-bezier(.3, 1.6, .5, 1).
+            float e = _turn;
+            float angle = 90f * (e + (float)Math.Sin(e * Math.PI) * .18f);
+            const float grow = 1f;
+            using (var transform = new Matrix())
+            {
+                transform.Translate(-center.X, -center.Y, MatrixOrder.Append);
+                transform.Scale(grow, grow, MatrixOrder.Append);
+                transform.Rotate(angle, MatrixOrder.Append);
+                transform.Translate(center.X, center.Y, MatrixOrder.Append);
+                x.Transform(transform);
+            }
+            RectangleF area = x.GetBounds();
+            area.Inflate(2, 2);
+            // The gradient drifts slowly back and forth, like the site's animated brand gradient.
+            float shift = (float)(Math.Sin(Time * .8) * .5 + .5) * area.Width * .6f;
+            var span = new RectangleF(area.X - area.Width * .6f + shift, area.Y, area.Width * 1.6f, Math.Max(1, area.Height));
+            using var aurora = new LinearGradientBrush(span, Color.Black, Color.Black, 10f)
             {
                 InterpolationColors = new ColorBlend
                 {
-                    Colors = [Color.FromArgb(0, _theme.Accent), Alpha(_theme.Accent, .85f * r), Color.FromArgb(0, _theme.Accent)],
-                    Positions = [0f, .5f, 1f]
-                }
-            })
-                g.FillRectangle(sweep, x - 26, bounds.Top, 52, bounds.Height);
-            g.Restore(state);
-
-            g.DrawString("Publisher: Shubham Kasar  ·  © 2026 Shubham Kasar. All rights reserved.", small, muted,
-                new RectangleF(rect.X + 22, rect.Y + 82, rect.Width - 40, 20), format);
+                    Colors =
+                    [
+                        DrawingTools.Mix(_theme.Background, Color.FromArgb(0x9B, 0x7B, 0xFF), reveal),
+                        DrawingTools.Mix(_theme.Background, Color.FromArgb(0x5F, 0xB4, 0xFF), reveal),
+                        DrawingTools.Mix(_theme.Background, Color.FromArgb(0xFF, 0x7A, 0xC0), reveal)
+                    ],
+                    Positions = [0f, .45f, 1f]
+                },
+                WrapMode = WrapMode.TileFlipX
+            };
+            if (e > .02f)
+                using (var glow = new Pen(Color.FromArgb((int)(34 * e * reveal), 0x9B, 0x7B, 0xFF), 4f) { LineJoin = LineJoin.Round })
+                    g.DrawPath(glow, x);
+            g.FillPath(aurora, x);
         }
     }
 }
