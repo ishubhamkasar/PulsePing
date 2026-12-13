@@ -39,18 +39,18 @@ internal sealed partial class MainForm
 
     private void AddToolMenuItems(ContextMenuStrip menu)
     {
-        menu.Items.Add("Status history…", null, (_, _) => ShowStatusHistory());
-        menu.Items.Add("Alerts…", null, (_, _) => ConfigureAlerts());
+        menu.Items.Add("Status history…", null, (_, _) => ShowStatusHistory()).Tag = "\uE81C";
+        menu.Items.Add("Alerts…", null, (_, _) => ConfigureAlerts()).Tag = "\uEA8F";
         menu.Items.Add(_probeLog is null ? "Start probe logging…" : "Stop probe logging",
-            null, async (_, _) => await ToggleLoggingAsync());
-        menu.Items.Add("Aliases…", null, (_, _) => ShowAliases());
-        menu.Items.Add("Favorite sets…", null, (_, _) => ShowFavorites());
+            null, async (_, _) => await ToggleLoggingAsync()).Tag = _probeLog is null ? "\uE7C8" : "\uE71A";
+        menu.Items.Add("Aliases…", null, (_, _) => ShowAliases()).Tag = "\uE8EC";
+        menu.Items.Add("Favorite sets…", null, (_, _) => ShowFavorites()).Tag = "\uE734";
         menu.Items.Add("Traceroute…", null, (_, _) =>
         {
             using var dialog = new TraceRouteDialog(_theme, input =>
                 ReadLibrary() ? ResolveMonitorAlias(input) : input);
             dialog.ShowDialog(this);
-        });
+        }).Tag = "\uE774";
         menu.Items.Add(new ToolStripSeparator());
     }
 
@@ -143,7 +143,8 @@ internal sealed partial class MainForm
 
     private void ConfigureAlerts()
     {
-        using var dialog = new MonitorToolDialog("Monitor alerts", _theme, new Size(570, 480));
+        using var dialog = new MonitorToolDialog("Monitor alerts", _theme, new Size(600, 640),
+            "\uEA8F", "Choose when an outage counts, and how you want to be told about it.");
         var threshold = new NumericUpDown { Minimum = 1, Maximum = 60, Value = _alertThreshold };
         var popup = new CheckBox { Text = "Show desktop alerts for outages and recovery", Checked = _popupAlerts, AutoSize = true };
         var email = new CheckBox { Text = "Email outage alerts via a STARTTLS relay", Checked = _emailRelay is not null, AutoSize = true };
@@ -183,7 +184,8 @@ internal sealed partial class MainForm
 
     private void ShowStatusHistory()
     {
-        using var dialog = new MonitorToolDialog("Status history", _theme, new Size(730, 450));
+        using var dialog = new MonitorToolDialog("Status history", _theme, new Size(760, 520),
+            "\uE81C", "Every time a host went up or down, newest first.");
         var list = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false };
         list.Columns.Add("Time", 155);
         list.Columns.Add("Host", 220);
@@ -269,7 +271,8 @@ internal sealed partial class MainForm
     private void ShowAliases()
     {
         if (!ReadLibrary()) return;
-        using var dialog = new MonitorToolDialog("Host aliases", _theme, new Size(600, 430));
+        using var dialog = new MonitorToolDialog("Host aliases", _theme, new Size(620, 540),
+            "\uE8EC", "Give hosts short names you can type instead of the full address.");
         var list = new ListBox { AccessibleName = "Saved host aliases" };
         dialog.AddList(list);
         var name = dialog.AddText("Alias");
@@ -313,7 +316,8 @@ internal sealed partial class MainForm
     private void ShowFavorites()
     {
         if (!ReadLibrary()) return;
-        using var dialog = new MonitorToolDialog("Favorite sets", _theme, new Size(580, 385));
+        using var dialog = new MonitorToolDialog("Favorite sets", _theme, new Size(620, 500),
+            "\uE734", "Save the hosts you watch together and reopen them in one step.");
         var list = new ListBox { AccessibleName = "Favorite sets" };
         dialog.AddList(list);
         var name = dialog.AddText("Set name");

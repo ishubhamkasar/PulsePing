@@ -1,0 +1,217 @@
+using System.Drawing.Drawing2D;
+
+namespace PulsePingNative;
+
+// Shared visual pieces for menus and tool windows: a titled header, a rounded input frame,
+// and a themed menu renderer with Windows icon-font glyphs.
+
+internal sealed class DialogHeader : Control
+{
+    private readonly AppTheme _theme;
+    private readonly string _glyph, _title, _subtitle;
+
+    internal DialogHeader(AppTheme theme, string glyph, string title, string subtitle)
+    {
+        _theme = theme;
+        _glyph = glyph;
+        _title = title;
+        _subtitle = subtitle;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        AccessibleName = title;
+        AccessibleDescription = subtitle;
+        TabStop = false;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor == Color.Empty ? _theme.Background : BackColor);
+        g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        float width = Width * 96f / DeviceDpi;
+        var tile = new RectangleF(3, 10, 40, 40);
+        using (var path = DrawingTools.Rounded(tile, 10))
+        using (var fill = new SolidBrush(DrawingTools.Mix(_theme.Background, _theme.Accent, .14f)))
+            g.FillPath(fill, path);
+        if (CardActionButton.IconFontFamily is string family)
+        {
+            using var icon = new Font(family, 18, GraphicsUnit.Pixel);
+            using var accent = new SolidBrush(_theme.Accent);
+            using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString(_glyph, icon, accent, tile, center);
+        }
+        using var title = new Font("Segoe UI Variable Display", 14f * 96f / 72f, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var subtitle = new Font("Segoe UI Variable Text", 9.5f * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var foreground = new SolidBrush(_theme.Foreground);
+        using var muted = new SolidBrush(_theme.Muted);
+        using var noWrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        g.DrawString(_title, title, foreground, new RectangleF(54, 9, Math.Max(1, width - 58), 26), noWrap);
+        g.DrawString(_subtitle, subtitle, muted, new RectangleF(55, 34, Math.Max(1, width - 60), 20), noWrap);
+    }
+}
+
+// A text box drawn inside a rounded, themed frame that highlights on focus.
+internal sealed class InputShell : Panel
+{
+    private readonly AppTheme _theme;
+    internal TextBox Box { get; }
+
+    internal InputShell(AppTheme theme, TextBox box)
+    {
+        _theme = theme;
+        Box = box;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = theme.Input;
+        Padding = new Padding(9, 6, 9, 3);
+        box.BorderStyle = BorderStyle.None;
+        box.BackColor = theme.Input;
+        box.ForeColor = theme.Foreground;
+        box.Dock = DockStyle.Fill;
+        box.GotFocus += (_, _) => Invalidate();
+        box.LostFocus += (_, _) => Invalidate();
+        Controls.Add(box);
+        Height = 30;
+        MinimumSize = new Size(60, 28);
+        Cursor = Cursors.IBeam;
+        Click += (_, _) => box.Focus();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Color parent = Parent?.BackColor ?? _theme.Background;
+        g.Clear(parent);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float scale = DeviceDpi / 96f;
+        var rect = new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f);
+        using var path = DrawingTools.Rounded(rect, 7 * scale);
+        using var fill = new SolidBrush(_theme.Input);
+        g.FillPath(fill, path);
+        bool focused = Box.Focused;
+        using var edge = new Pen(focused ? _theme.Accent : _theme.Border, focused ? 1.6f * scale : 1f * scale);
+        g.DrawPath(edge, path);
+    }
+}
+
+internal static class MenuGlyphs
+{
+    // Renders an icon-font glyph into a small bitmap for menu items.
+    internal static Image? Render(string glyph, Color color, int dpi)
+    {
+        if (CardActionButton.IconFontFamily is not string family) return null;
+        int size = (int)Math.Round(16 * dpi / 96f);
+        var bitmap = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bitmap);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font(family, 12.5f * dpi / 96f, GraphicsUnit.Pixel);
+        using var brush = new SolidBrush(color);
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(glyph, font, brush, new RectangleF(0, 0, size, size), center);
+        return bitmap;
+    }
+
+    internal static void Style(ContextMenuStrip menu, AppTheme theme)
+    {
+        if (SystemInformation.HighContrast) return;
+        menu.Renderer = new FluentMenuRenderer(theme);
+        menu.BackColor = theme.Card;
+        menu.ForeColor = theme.Foreground;
+        menu.Padding = new Padding(4, 6, 4, 6);
+        menu.ShowImageMargin = true;
+        foreach (ToolStripItem item in menu.Items)
+        {
+            item.ForeColor = item.Enabled ? theme.Foreground : theme.Muted;
+            if (item is ToolStripMenuItem menuItem)
+            {
+                menuItem.Padding = new Padding(4, 5, 10, 5);
+                if (menuItem.Tag is string glyph)
+                    menuItem.Image = Render(glyph, item.Enabled ? DrawingTools.Mix(theme.Foreground, theme.Muted, .35f) : theme.Muted, menu.DeviceDpi);
+            }
+        }
+    }
+}
+
+internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
+{
+    private readonly AppTheme _theme;
+
+    internal FluentMenuRenderer(AppTheme theme) : base(new FluentColors(theme))
+    {
+        _theme = theme;
+        RoundedEdges = true;
+    }
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        using var fill = new SolidBrush(_theme.Card);
+        e.Graphics.FillRectangle(fill, e.AffectedBounds);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {
+        using var pen = new Pen(_theme.Border);
+        var bounds = e.ToolStrip.ClientRectangle;
+        e.Graphics.DrawRectangle(pen, 0, 0, bounds.Width - 1, bounds.Height - 1);
+    }
+
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Selected || !e.Item.Enabled) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
+        var rect = new RectangleF(3 * scale, 1, e.Item.Width - 6 * scale, e.Item.Height - 2);
+        using var path = DrawingTools.Rounded(rect, 5 * scale);
+        using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .12f));
+        g.FillPath(fill, path);
+        using var marker = new SolidBrush(_theme.Accent);
+        using var bar = DrawingTools.Rounded(new RectangleF(rect.X, rect.Y + rect.Height * .28f, 3 * scale, rect.Height * .44f), 1.5f * scale);
+        g.FillPath(marker, bar);
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
+        int y = e.Item.Height / 2;
+        using var pen = new Pen(_theme.Separator);
+        e.Graphics.DrawLine(pen, 12 * scale, y, e.Item.Width - 12 * scale, y);
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? _theme.Foreground : _theme.Muted;
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = e.ImageRectangle;
+        using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .16f));
+        using var path = DrawingTools.Rounded(new RectangleF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 4);
+        g.FillPath(fill, path);
+        float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
+        using var pen = new Pen(_theme.Accent, 1.8f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, u = r.Width / 16f;
+        g.DrawLines(pen, [new PointF(cx - 4 * u, cy), new PointF(cx - 1 * u, cy + 3 * u), new PointF(cx + 5 * u, cy - 4 * u)]);
+    }
+
+    private sealed class FluentColors(AppTheme theme) : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => theme.Card;
+        public override Color ImageMarginGradientBegin => theme.Card;
+        public override Color ImageMarginGradientMiddle => theme.Card;
+        public override Color ImageMarginGradientEnd => theme.Card;
+        public override Color MenuBorder => theme.Border;
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => DrawingTools.Mix(theme.Card, theme.Accent, .12f);
+        public override Color SeparatorDark => theme.Separator;
+        public override Color SeparatorLight => theme.Separator;
+    }
+}

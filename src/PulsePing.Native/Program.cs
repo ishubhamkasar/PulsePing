@@ -863,7 +863,8 @@ internal sealed partial class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Side by side · single row", null, (_, _) => UseSideBySide())
             { Checked = _sideBySide });
-        menu.Show(_columnsButton, new Point(0, _columnsButton.Height));
+        MenuGlyphs.Style(menu, _theme);
+        menu.Show(_columnsButton, new Point(0, _columnsButton.Height + Dpi(4)));
     }
 
     private void SetLayoutColumns(int columns)
@@ -912,24 +913,26 @@ internal sealed partial class MainForm : Form
         _dashboardMenu?.Dispose();
         var menu = _dashboardMenu = new ContextMenuStrip { Font = Typography.Interface(9.5f) };
         AddToolMenuItems(menu);
-        menu.Items.Add("Import host list…", null, (_, _) => ImportHosts());
-        menu.Items.Add("Export host list…", null, (_, _) => ExportHosts());
+        menu.Items.Add("Import host list…", null, (_, _) => ImportHosts()).Tag = "\uE8B5";
+        menu.Items.Add("Export host list…", null, (_, _) => ExportHosts()).Tag = "\uEDE1";
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Light theme", null, (_, _) => ApplyTheme(Themes.Light));
-        menu.Items.Add("Dark theme", null, (_, _) => ApplyTheme(Themes.Dark));
+        menu.Items.Add("Light theme", null, (_, _) => ApplyTheme(Themes.Light)).Tag = "\uE706";
+        menu.Items.Add("Dark theme", null, (_, _) => ApplyTheme(Themes.Dark)).Tag = "\uE708";
         menu.Items.Add(new ToolStripSeparator());
         if (DistributionChannel.AllowsGitHubUpdates)
             menu.Items.Add("Check for updates…", null, async (_, _) =>
-                await CheckForUpdatesAsync(showNoUpdateMessage: true));
+                await CheckForUpdatesAsync(showNoUpdateMessage: true)).Tag = "\uE895";
         else
-            menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false });
+            menu.Items.Add(new ToolStripMenuItem("Updates managed by Microsoft Store") { Enabled = false, Tag = "\uE719" });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("About Netping Pro", null, (_, _) =>
         {
             using var about = new AboutDialog(_theme, Icon);
             about.ShowDialog(this);
-        });
-        menu.Show(_menuButton, new Point(0, _menuButton.Height));
+        }).Tag = "\uE946";
+        MenuGlyphs.Style(menu, _theme);
+        // Align the menu's right edge with the button so it opens inward from the window edge.
+        menu.Show(_menuButton, new Point(_menuButton.Width - menu.PreferredSize.Width, _menuButton.Height + Dpi(4)));
     }
 
     private async Task CheckForUpdatesAsync(bool showNoUpdateMessage)
