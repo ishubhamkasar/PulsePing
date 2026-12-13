@@ -63,3 +63,85 @@ The original 2.0 baseline passed 10 updater, 20 recovery and 76 regression check
 4. Smoke-test status history, logging, aliases, favorite sets, import/export and the animated route from the installed build. Test optional SMTP with an authorized account and recipient when available. Keep the guide and Store screenshots synchronized with future UI work.
 5. For a future release, advance both the project and package versions, build with the existing identity, run the automated suites and WACK on the exact upload candidate, and confirm Partner Center package and listing status. Get explicit owner authorization before submitting another release. No further submission is pending in the recorded release evidence.
 
+## Follow-up Q&A (2026-12-13)
+
+I kept the inspection read-only. All relative paths below are from `Netping-Pro` unless a sibling folder is named.
+
+### 1. NetPing-Audit
+
+`NetPing-Audit` is an older Git worktree on `codex/netping-release-audit` at `7a16db4`. It has three modified tracked files and one untracked audit report.
+
+| File | Uncommitted work | Disposition |
+|---|---|---|
+| `.github/workflows/build.yml` | Runs the regression suite and both standalone and Store distribution checks before packaging. | Already present in `Netping-Pro`. |
+| `src/PulsePing.Native/Program.cs` | Caps legacy JSON imports at 1 MiB and preserves BOM-aware reading. Stages and flushes exports before replacing the destination, with a user-facing error on write failure. | Already present in `Netping-Pro`, where the export path also supports Excel and text. |
+| `tests/PulsePing.RegressionChecks/Checks.cs` | Covers oversized JSON, UTF-16 BOM round trips, wrong JSON field types, and failed exports preserving the existing file. | All four cases are already present in `Netping-Pro`. |
+| `docs/audits/netping-2026-11-26/README.md` | Historical release decision, security and recovery findings, test evidence, and load measurements. | Keep as historical evidence. A source patch is also available at `NetPing-Audit/artifacts/audit-source.patch`. |
+
+**Keep the audit worktree as an archive.** No source merge is needed for these changes. The November audit's 1.0.5 release decision describes that candidate. Its standalone signing and native acceptance findings remain relevant.
+
+### 2. Build toolchain
+
+The per-user executable is `C:\Users\ishub\AppData\Local\Microsoft\dotnet\dotnet.exe`. I verified SDK `10.0.404` under `C:\Users\ishub\AppData\Local\Microsoft\dotnet\sdk`. The repo's `global.json` requests that version with `latestFeature` roll-forward.
+
+Both x64 packaging executables are present in the workspace. The extracted Microsoft SDK tools package is `10.0.26100.9457`, and its tool directory is `bin\10.0.26100.0\x64`.
+
+- `C:\Users\ishub\OneDrive\Documents\ChatGPT\Ping App 2\Netping-Pro\artifacts\wack-sdk-tools-10.0.26100.9457\bin\10.0.26100.0\x64\makeappx.exe`
+- `C:\Users\ishub\OneDrive\Documents\ChatGPT\Ping App 2\Netping-Pro\artifacts\wack-sdk-tools-10.0.26100.9457\bin\10.0.26100.0\x64\makepri.exe`
+
+The recorded setup prepended the per-user .NET directory to the build shell's `PATH`. `Build-Store.ps1` finds MakePRI next to the explicit MakeAppx path. This is the reproducible invocation from the project folder.
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\ishub\OneDrive\Documents\ChatGPT\Ping App 2\Netping-Pro'
+$env:PATH = "C:\Users\ishub\AppData\Local\Microsoft\dotnet;$env:PATH"
+$makeAppxPath = (Resolve-Path -LiteralPath 'artifacts\wack-sdk-tools-10.0.26100.9457\bin\10.0.26100.0\x64\makeappx.exe').Path
+& .\scripts\Build-Store.ps1 -IdentityPath .\packaging\Store\identity.json -MakeAppxPath $makeAppxPath
+```
+
+The final 2.0.1 build log confirms restore, self-contained `win-x64` publish, PRI generation, and package creation. It does not preserve the original shell command verbatim, so the block above is a reconstruction of the invocation. I found no evidence that `DOTNET_ROOT` was required. The final log is `artifacts/notification-2.0.1-msix.log`.
+
+Note (Claude, 2026-12-13): the system Windows Kits folders have no makepri.exe; always use the artifacts\wack-sdk-tools copy above. artifacts/ is gitignored, so this toolchain copy is not in Git — back it up separately.
+
+### 3. Other folders
+
+| Folder | Disposition | What to preserve |
+|---|---|---|
+| `PulsePing` | Archive as an older Git worktree. Its branch tip is already in `Netping-Pro` history. | The untracked `App Logo` folder has three legacy PNGs, including two 1920×1080 hero images. Preserve those as original assets. |
+| `PulsePing-Store` | Archive as the 1.0.5 Store preparation worktree. Its branch tip is already in `Netping-Pro` history. | It has older Store evidence and a byte-different local `packaging/Store/identity.json`. Use the verified identity file in `Netping-Pro` for future uploads. File-level difference alone does not establish a different Store identity. |
+| `NetPing-Rebrand` | Archive as an older integration worktree. Its branch tip is already in `Netping-Pro` history. | Keep historical DPI, recovery, packaging and signing evidence, including public development `.cer` files under `artifacts/local-msix-test/`. Its local identity file matches `Netping-Pro` byte for byte. |
+| `wire-image-tools` | Separate W.I.R.E. tooling. The inspected contents are Python image dependencies and binaries. | The adjacent `wire-fix-candidate.py` and `wire-icon-refined.png` belong with W.I.R.E. No Netping Pro build dependency on this folder was identified. |
+
+The three older Git worktrees had no tracked paths missing from `Netping-Pro`. This was a Git and targeted artifact inventory. Ignored artifacts were not exhaustively compared byte for byte.
+
+### 4. Signing and submission
+
+The final **2.0.1.0 x64** MSIX was uploaded **unsigned** through the signed-in Microsoft Edge session to **Partner Center → Netping Pro → Submission 4 → Packages**. Partner Center validated the package, and Microsoft handled signing for Store distribution. No local production signing certificate, PFX, or SignTool step was used for that upload.
+
+- **Exact upload** `artifacts/store/713a024407024a5e9f4652bf41226a36/NetPing_2.0.1.0_x64.msix`
+- **Identity and digest** `packaging/Store/identity.json` and `package-evidence.json` beside the MSIX
+- **Submission records** `artifacts/notification-2.0.1-submission-state.txt` and `artifacts/notification-2.0.1-live-state.txt`
+- **Separate local QA signing** `scripts/Prepare-LocalMsixTest.ps1` uses SignTool with a short-lived self-signed development certificate. The public `.cer` stays with the test output. The script creates the private key under a temporary `NetPing-signing-*` directory and cleans it up. Historical public certificates are in `NetPing-Rebrand/artifacts/local-msix-test/`.
+- **Standalone signing policy** `CODE_SIGNING_POLICY.md` records SignPath acceptance as pending. Treat standalone publisher signing as a separate release task.
+
+### 5. SMTP delivery check
+
+No SMTP provider, server hostname, or test account was selected in the handover records. The planned check was to use an authorized test relay supporting **STARTTLS**, default port **587**, a permitted sender and recipient, and optional username and password if required by the relay.
+
+Configure it in **Netping Pro → More → Alerts**. Relay settings and credentials are held in memory for that session by `MainForm.Tools.cs`. The app does not save them in a config file or credential store. `%LOCALAPPDATA%\Netping Pro\monitor-library.json` is for aliases and favorite sets. Live SMTP delivery remains unverified.
+
+### 6. Known issues and unfinished work
+
+- **Standalone updater trust.** The November audit records SHA-256 integrity checks based on GitHub release metadata and a gap in independent publisher authentication. It also calls for verifying downgrade rejection at the installer boundary and redirect behavior. Keep these open for standalone releases until verified. The Store build disables the standalone updater.
+- **Host capacity.** The audit found that interactive add could exceed the 64-host import cap. Current `Netping-Pro` source caps interactive add, JSON import, and document append at 64. The remaining work is to verify all entry points at the boundary and profile sustained 64-host use. The older audit measured about 81% of one logical core and a 255 ms maximum UI tick gap in one extended loopback run. Those figures are historical.
+- **Document import expectations.** The current picker supports `.docx`, `.xlsx`, `.txt`, and legacy `.json`. Word, Excel, and text use local IP extraction. The implementation has no AI model integration or picker support for `.doc` and `.xls`.
+- **WACK and Store review.** The exact 2.0.1 upload passed WACK overall in a full run. The optional **Blocked executables** check flagged runtime and process-launch references. Partner Center also surfaced `runFullTrust` for review. The recorded Store outcome is **published**. Keep `artifacts/notification-2.0.1-wack.xml` with the release evidence.
+- **Native acceptance.** Still verify the customer Store upgrade and uninstall, mixed-DPI multi-monitor behavior, keyboard and screen-reader operation, physical network changes, and recovery after hard termination or low disk space. Older traceroute and six-pane smoke tests are useful historical evidence. Re-run them on the Store-installed build.
+- **UI regression cases from user feedback.** Keep all six vertical panes visible side by side without horizontal scrolling. Show timestamps when width permits. Keep ping animation when space permits, synchronize row shine to the probe interval, and suppress shine in full-screen layouts. Verify notification stacking over other apps, individual dismissal, and the 30-second timeout. These are acceptance cases, with no new failure established by this inspection.
+
+### 7. Practical setup traps
+
+- **Use the existing local worktree.** The `codex/netping-pro-1.6` branch name predates the 2.0 work. A fresh clone misses modified and untracked 2.0-series source. Preserve the local changes before switching branches or syncing. Use Git worktree commands when relocating linked worktrees.
+- **Use an explicit SDK path.** The system `dotnet` can resolve to a host with no SDK. Use the per-user installation above. An earlier sandboxed restore emitted `NU1900` because it could not reach NuGet's advisory service. A network-enabled retry succeeded.
+- **Run native checks on desktop Windows.** Native recovery tests use actual WinForms startup, child processes, and named-pipe readiness. An earlier sandbox run failed at healthy readiness and passed outside the sandbox. The regression harness uses fixtures and UI boundary substitutes for many checks, so native desktop acceptance remains separate.
+- **Expect machine-specific artifact paths.** Each Store build writes to a fresh directory under `artifacts/store/`. Evidence files embed the original absolute paths. Use `-LiteralPath` or quote paths containing spaces. MakePRI output can appear with embedded NULs in mixed-encoding logs. I found no documented OneDrive sync defect.
+- **Track the exact package hash.** Multiple local candidates can share a versioned filename. Match the package against `package-evidence.json` and the submission record before using its WACK report or treating it as shipped. The uploaded 2.0.1 SHA-256 is `7D6BF5BE7E7AD900E896F8F8AD9FB601EAC8325054BB5E2D733A515BE3892165`.
