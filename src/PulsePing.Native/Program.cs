@@ -1465,6 +1465,7 @@ internal sealed class MonitorCard : Control
     private bool ShowResponseSheen => FindForm()?.WindowState != FormWindowState.Maximized;
     private int _intervalSeconds => _session.IntervalSeconds;
     private float ResponseSheenSeconds => _intervalSeconds * .36f;
+    private float ChartScrollSeconds => Math.Min(_intervalSeconds, 2) * .97f;
     private int _timeoutMs => _session.TimeoutMs;
     private int _pauseButtonWidth = 70;
 
@@ -1492,8 +1493,28 @@ internal sealed class MonitorCard : Control
     // The whole card carries its state so the board reads at a glance.
     private Color BodyColor => _target.Length == 0 || _status is not ("Online" or "Offline")
         ? _theme.Card
-        : DrawingTools.Mix(_theme.Card, StatusColor, DarkTheme ? .09f : .06f);
+        : DrawingTools.Mix(_theme.Card, StatusColor, DarkTheme ? .06f : .04f);
     private Color FooterColor => DrawingTools.Mix(_theme.Card, _theme.Background, .55f);
+
+    // Status colours cross-fade instead of snapping when a host goes up or down.
+    private string _fadeStatus = "";
+    private double _fadeStart = double.NegativeInfinity;
+    private Color _fadeFromBody, _fadeFromHeader, _shownBody, _shownHeader;
+    private void UpdateStatusFade()
+    {
+        double now = _animationClock.Elapsed.TotalSeconds;
+        if (_status != _fadeStatus)
+        {
+            _fadeFromBody = _shownBody.IsEmpty ? BodyColor : _shownBody;
+            _fadeFromHeader = _shownHeader.IsEmpty ? HeaderColor : _shownHeader;
+            _fadeStatus = _status;
+            _fadeStart = now;
+        }
+        float t = Math.Clamp((float)((now - _fadeStart) / .35), 0, 1);
+        t = t * t * (3 - 2 * t);
+        _shownBody = DrawingTools.Mix(_fadeFromBody, BodyColor, t);
+        _shownHeader = DrawingTools.Mix(_fadeFromHeader, HeaderColor, t);
+    }
     private bool CompactMonitor => LogicalHeight < 216 || LogicalWidth < 260;
     private int HeaderBottom
     {
@@ -1577,7 +1598,10 @@ internal sealed class MonitorCard : Control
         _responseAnimationTimer.Tick += (_, _) =>
         {
             double duration = ShowResponseSheen ? Math.Max(.72, ResponseSheenSeconds) : .72;
-            if (_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds >= duration)
+            // Cards with a chart keep animating for the whole interval so the graph glides continuously.
+            if (!StatusStrip && !CompactMonitor) duration = Math.Max(duration, ChartScrollSeconds);
+            bool fading = _animationClock.Elapsed.TotalSeconds - _fadeStart < .35;
+            if (!fading && _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds >= duration)
                 _responseAnimationTimer.Stop();
             Invalidate();
         };
@@ -1879,7 +1903,12 @@ internal sealed class MonitorCard : Control
             _responseAnimationTimer.Start();
             SampleAccepted?.Invoke(this, _events[^1]);
         }
-        else if (_paused || _target.Length == 0)
+        if (_status != _fadeStatus && !_shownBody.IsEmpty)
+        {
+            UpdateStatusFade();
+            _responseAnimationTimer.Start();
+        }
+        if (!acceptedResponse && (_paused || _target.Length == 0))
             History.Reset(_target);
         UpdateChildSurfaces();
         Invalidate();
@@ -1898,7 +1927,8 @@ internal sealed class MonitorCard : Control
         var g = e.Graphics;
         bool online = _status == "Online";
         bool offline = _status == "Offline";
-        using (var surface = new SolidBrush(StatusStrip ? HeaderColor : BodyColor))
+        UpdateStatusFade();
+        using (var surface = new SolidBrush(StatusStrip ? _shownHeader : _shownBody))
             g.FillRectangle(surface, e.ClipRectangle);
         g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1925,9 +1955,9 @@ internal sealed class MonitorCard : Control
         {
             g.FillPath(inputFill, inputPath);
             Color edgeColor = online || offline || AddressIsAccepted
-                ? online ? _theme.Online : offline ? _theme.Offline : _theme.Accent
+                ? DrawingTools.Mix(_theme.Border, online ? _theme.Online : offline ? _theme.Offline : _theme.Accent, .55f)
                 : _theme.Border;
-            using var inputBorder = new Pen(edgeColor, online || offline || AddressIsAccepted ? 1.15f : 1f);
+            using var inputBorder = new Pen(edgeColor, 1f);
             g.DrawPath(inputBorder, inputPath);
         }
 
@@ -1964,45 +1994,32 @@ internal sealed class MonitorCard : Control
         int bottom = HeaderBottom;
         if (bottom <= 0) return;
         Color status = StatusColor;
-        using (var band = new SolidBrush(HeaderColor))
+        using (var band = new SolidBrush(_shownHeader))
             g.FillRectangle(band, 0, 0, LogicalWidth, bottom);
-        using (var edge = new Pen(DrawingTools.Mix(HeaderColor, status, .16f)))
+        using (var edge = new Pen(DrawingTools.Mix(_shownHeader, status, .16f)))
             g.DrawLine(edge, 0, bottom, LogicalWidth, bottom);
         using var accent = new SolidBrush(status);
-        g.FillRectangle(accent, 0, 0, LogicalWidth, 4);
-        // A full-height state rail on the left edge, readable from across the room.
-        g.FillRectangle(accent, 0, 0, 4, FooterBounds().Address.Top - 7);
+        g.FillRectangle(accent, 0, 0, LogicalWidth, 2);
     }
 
     private void DrawEmptyState(Graphics g, int dividerY)
     {
+        // A quiet, text-only hint: no illustration, muted colours, interface type.
         int top = 40, bottom = dividerY - 6;
-        if (bottom - top < 64 || LogicalWidth < 120) return;
-        bool roomy = bottom - top >= 120 && LogicalWidth >= 220;
-        float cx = LogicalWidth / 2f;
-        float cy = top + (bottom - top) / 2f - (roomy ? 20 : 8);
-        for (int ring = 3; ring >= 1; ring--)
-        {
-            float radius = ring * (roomy ? 11 : 8);
-            using var pen = new Pen(Color.FromArgb(28 + 26 * (3 - ring), _theme.Accent), 1.2f);
-            g.DrawEllipse(pen, cx - radius, cy - radius, radius * 2, radius * 2);
-        }
-        using (var core = new SolidBrush(_theme.Accent))
-            g.FillEllipse(core, cx - 4, cy - 4, 8, 8);
-        if (!roomy) return;
-        using var title = PaintRoyal(11.5f, FontStyle.Bold);
-        using var detail = PaintInterface(9f);
-        using var foreground = new SolidBrush(_theme.Foreground);
+        if (bottom - top < 48 || LogicalWidth < 160) return;
+        using var title = PaintInterface(9.5f, FontStyle.Bold);
+        using var detail = PaintInterface(8.5f);
+        using var titleBrush = new SolidBrush(DrawingTools.Mix(_theme.Muted, _theme.Foreground, .35f));
         using var muted = new SolidBrush(_theme.Muted);
         using var center = new StringFormat
         {
             Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter
         };
-        float textTop = cy + 44;
-        g.DrawString("Ready to monitor", title, foreground,
-            new RectangleF(12, textTop, LogicalWidth - 24, 22), center);
-        g.DrawString("Type a hostname or IP address below and press Enter.", detail, muted,
-            new RectangleF(16, textTop + 24, LogicalWidth - 32, Math.Max(1, bottom - textTop - 24)), center);
+        float textTop = top + (bottom - top) / 2f - 20;
+        g.DrawString("No host", title, titleBrush,
+            new RectangleF(12, textTop, LogicalWidth - 24, 20), center);
+        g.DrawString("Enter a hostname or IP address below.", detail, muted,
+            new RectangleF(16, textTop + 20, LogicalWidth - 32, Math.Max(1, bottom - textTop - 20)), center);
     }
 
     // Returns the pill width; the dot pulses briefly when a response arrives.
@@ -2089,7 +2106,7 @@ internal sealed class MonitorCard : Control
             string value = latest.Success ? $"{latest.Latency} ms" : "NO REPLY";
             using var heroFont = PaintRoyal(latest.Success ? 13f : 10f, FontStyle.Bold);
             using var heroBrush = new SolidBrush(latest.Success
-                ? DrawingTools.Mix(_theme.Online, _theme.Foreground, DarkTheme ? .15f : .35f)
+                ? _theme.Foreground
                 : _theme.Offline);
             var typographic = StringFormat.GenericTypographic;
             SizeF size = g.MeasureString(value, heroFont, PointF.Empty, typographic);
@@ -2223,7 +2240,8 @@ internal sealed class MonitorCard : Control
         var chart = ChartBounds();
         DrawResponseStream(g, firstY, chart.Top - 8);
         DrawChart(g);
-        DrawMonitorSummary(g, 20, FooterBounds().Address.Top - 25);
+        // The hero already shows average and loss; avoid repeating them.
+        if (!(hero && LogicalWidth >= 300)) DrawMonitorSummary(g, 20, FooterBounds().Address.Top - 25);
     }
 
     // Mission-control hero: the latest latency in large type, with average and loss beside it.
@@ -2235,9 +2253,9 @@ internal sealed class MonitorCard : Control
         var latest = any ? _events[^1] : new PingEvent(DateTime.MinValue, false, 0);
         Color status = StatusColor;
         Color heroColor = !any ? _theme.Muted
-            : latest.Success ? DrawingTools.Mix(_theme.Online, _theme.Foreground, DarkTheme ? .15f : .35f)
+            : latest.Success ? _theme.Foreground
             : _theme.Offline;
-        using var numberFont = PaintRoyal(!any || latest.Success ? 34f : 22f, FontStyle.Bold);
+        using var numberFont = PaintRoyal(!any || latest.Success ? 30f : 18f, FontStyle.Bold);
         using var unitFont = PaintInterface(11f, FontStyle.Bold);
         using var captionFont = PaintInterface(7.5f, FontStyle.Bold);
         using var heroBrush = new SolidBrush(heroColor);
@@ -2272,7 +2290,7 @@ internal sealed class MonitorCard : Control
             Stat("AVG", average, statBrush, right - 78);
         }
         float bottom = numberTop + numberSize.Height + 6;
-        using (var rule = new Pen(DrawingTools.Mix(BodyColor, status, .25f)))
+        using (var rule = new Pen(DrawingTools.Mix(_shownBody, status, .25f)))
             g.DrawLine(rule, 20, bottom, LogicalWidth - 20, bottom);
         return bottom + 8;
     }
@@ -2416,13 +2434,16 @@ internal sealed class MonitorCard : Control
         var samples = _history.TakeLast(capacity + 1).ToArray();
         if (samples.Length == 0) return;
 
-        float time = (float)((_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds) / .72);
-        float progress = Math.Clamp(time, 0, 1);
-        progress = progress * progress * (3 - 2 * progress);
+        double age = _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds;
+        // The line scrolls at a constant speed across the whole interval, so it moves
+        // continuously instead of jumping once per sample.
+        float progress = Math.Clamp((float)(age / ChartScrollSeconds), 0, 1);
+        float scaleProgress = Math.Clamp((float)(age / .72), 0, 1);
+        scaleProgress = scaleProgress * scaleProgress * (3 - 2 * scaleProgress);
 
         long currentMax = samples.TakeLast(capacity).Max() ?? 1;
         long previousMax = samples.Length > 1 ? samples.SkipLast(1).Max() ?? 1 : currentMax;
-        float scale = Math.Max(1, previousMax + (currentMax - previousMax) * progress);
+        float scale = Math.Max(1, previousMax + (currentMax - previousMax) * scaleProgress);
         var frame = ChartBounds();
         float left = frame.Left + 2, right = frame.Right - 2, top = frame.Top + (frame.Height > 30 ? 14 : 3), bottom = frame.Bottom - 2;
         float step = (right - left) / (capacity - 1);
@@ -2430,7 +2451,7 @@ internal sealed class MonitorCard : Control
         {
             // Roomy cards get a framed latency panel with a peak marker and timeout ticks.
             using (var panel = DrawingTools.Rounded(frame, 8))
-            using (var panelFill = new SolidBrush(DrawingTools.Mix(BodyColor, _theme.Background, .35f)))
+            using (var panelFill = new SolidBrush(DrawingTools.Mix(_shownBody, _theme.Background, .35f)))
             using (var panelEdge = new Pen(DrawingTools.Mix(_theme.Card, _theme.Border, .7f)))
             {
                 g.FillPath(panelFill, panel);
