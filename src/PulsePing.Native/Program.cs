@@ -1488,6 +1488,11 @@ internal sealed class MonitorCard : Control
         "Offline" => _theme.OfflineCard,
         _ => _target.Length == 0 ? _theme.Card : DrawingTools.Mix(_theme.Card, StatusColor, .08f)
     };
+    private bool DarkTheme => _theme.Background.GetBrightness() < .45f;
+    // The whole card carries its state so the board reads at a glance.
+    private Color BodyColor => _target.Length == 0 || _status is not ("Online" or "Offline")
+        ? _theme.Card
+        : DrawingTools.Mix(_theme.Card, StatusColor, DarkTheme ? .09f : .06f);
     private Color FooterColor => DrawingTools.Mix(_theme.Card, _theme.Background, .55f);
     private bool CompactMonitor => LogicalHeight < 216 || LogicalWidth < 260;
     private int HeaderBottom
@@ -1893,7 +1898,7 @@ internal sealed class MonitorCard : Control
         var g = e.Graphics;
         bool online = _status == "Online";
         bool offline = _status == "Offline";
-        using (var surface = new SolidBrush(StatusStrip ? HeaderColor : _theme.Card))
+        using (var surface = new SolidBrush(StatusStrip ? HeaderColor : BodyColor))
             g.FillRectangle(surface, e.ClipRectangle);
         g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1964,7 +1969,9 @@ internal sealed class MonitorCard : Control
         using (var edge = new Pen(DrawingTools.Mix(HeaderColor, status, .16f)))
             g.DrawLine(edge, 0, bottom, LogicalWidth, bottom);
         using var accent = new SolidBrush(status);
-        g.FillRectangle(accent, 0, 0, LogicalWidth, 3);
+        g.FillRectangle(accent, 0, 0, LogicalWidth, 4);
+        // A full-height state rail on the left edge, readable from across the room.
+        g.FillRectangle(accent, 0, 0, 4, FooterBounds().Address.Top - 7);
     }
 
     private void DrawEmptyState(Graphics g, int dividerY)
@@ -2076,6 +2083,19 @@ internal sealed class MonitorCard : Control
         float age = (float)(_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds);
         float pulse = MathF.Sin(Math.Clamp(age / .72f, 0, 1) * MathF.PI);
         DrawStatusPill(g, left - 1, statusY - 2, false, pulse, true);
+        if (_events.Count > 0 && LogicalWidth >= 190)
+        {
+            var latest = _events[^1];
+            string value = latest.Success ? $"{latest.Latency} ms" : "NO REPLY";
+            using var heroFont = PaintRoyal(latest.Success ? 13f : 10f, FontStyle.Bold);
+            using var heroBrush = new SolidBrush(latest.Success
+                ? DrawingTools.Mix(_theme.Online, _theme.Foreground, DarkTheme ? .15f : .35f)
+                : _theme.Offline);
+            var typographic = StringFormat.GenericTypographic;
+            SizeF size = g.MeasureString(value, heroFont, PointF.Empty, typographic);
+            g.DrawString(value, heroFont, heroBrush, LogicalWidth - left - size.Width,
+                statusY + 7 - size.Height / 2f, typographic);
+        }
         DrawMonitorSummary(g, left, summaryY);
         DrawCompactResponses(g, left, statusY + 22, summaryY - 4, ShowResponseSheen ? Math.Clamp(age / ResponseSheenSeconds, 0, 1) : 1);
     }
@@ -2174,8 +2194,14 @@ internal sealed class MonitorCard : Control
         float pillY = shortCard ? 41 : 45;
         DrawStatusPill(g, 20, pillY, false, pulse, false);
 
+        bool hero = LogicalHeight >= 330 && LogicalWidth >= 240;
+        float firstY = shortCard ? 66 : 82;
+        if (hero)
+        {
+            firstY = DrawHeroReadout(g, HeaderBottom + 8);
+        }
         // Headline readout: the latest response, right-aligned under the card actions.
-        if (_events.Count > 0 && LogicalWidth >= 300)
+        else if (_events.Count > 0 && LogicalWidth >= 300)
         {
             var latest = _events[^1];
             using var valueFont = PaintRoyal(15f, FontStyle.Bold);
@@ -2194,17 +2220,67 @@ internal sealed class MonitorCard : Control
                 baseline - numberSize.Height + 2, typographic);
         }
 
-        float firstY = shortCard ? 66 : 82;
         var chart = ChartBounds();
         DrawResponseStream(g, firstY, chart.Top - 8);
         DrawChart(g);
         DrawMonitorSummary(g, 20, FooterBounds().Address.Top - 25);
     }
 
+    // Mission-control hero: the latest latency in large type, with average and loss beside it.
+    // Returns the y where the response stream should start.
+    private float DrawHeroReadout(Graphics g, float top)
+    {
+        var typographic = StringFormat.GenericTypographic;
+        bool any = _events.Count > 0;
+        var latest = any ? _events[^1] : new PingEvent(DateTime.MinValue, false, 0);
+        Color status = StatusColor;
+        Color heroColor = !any ? _theme.Muted
+            : latest.Success ? DrawingTools.Mix(_theme.Online, _theme.Foreground, DarkTheme ? .15f : .35f)
+            : _theme.Offline;
+        using var numberFont = PaintRoyal(!any || latest.Success ? 34f : 22f, FontStyle.Bold);
+        using var unitFont = PaintInterface(11f, FontStyle.Bold);
+        using var captionFont = PaintInterface(7.5f, FontStyle.Bold);
+        using var heroBrush = new SolidBrush(heroColor);
+        using var muted = new SolidBrush(_theme.Muted);
+        string number = !any ? "—" : latest.Success ? latest.Latency.ToString() : "NO REPLY";
+        g.DrawString("LATEST RESPONSE", captionFont, muted, 21, top, typographic);
+        SizeF numberSize = g.MeasureString(number, numberFont, PointF.Empty, typographic);
+        float numberTop = top + 12;
+        g.DrawString(number, numberFont, heroBrush, 19, numberTop, typographic);
+        if (any && latest.Success)
+            g.DrawString("ms", unitFont, muted, 19 + numberSize.Width + 4,
+                numberTop + numberSize.Height * .5f, typographic);
+
+        // Right column: average and loss as stacked stat blocks.
+        if (LogicalWidth >= 300)
+        {
+            using var statFont = PaintRoyal(15f, FontStyle.Bold);
+            using var statBrush = new SolidBrush(_theme.Foreground);
+            using var lossBrush = new SolidBrush(_session.Statistics.LossPercent > 0 ? _theme.Offline : _theme.Foreground);
+            string average = _session.Statistics.AverageLatency is double avg ? $"{avg:0} ms" : "—";
+            string loss = $"{_session.Statistics.LossPercent:0}%";
+            float right = LogicalWidth - 22;
+            void Stat(string caption, string value, Brush brush, float x)
+            {
+                SizeF c = g.MeasureString(caption, captionFont, PointF.Empty, typographic);
+                SizeF v = g.MeasureString(value, statFont, PointF.Empty, typographic);
+                float w = Math.Max(c.Width, v.Width);
+                g.DrawString(caption, captionFont, muted, x - w, top, typographic);
+                g.DrawString(value, statFont, brush, x - w, top + 14, typographic);
+            }
+            Stat("LOSS", loss, lossBrush, right);
+            Stat("AVG", average, statBrush, right - 78);
+        }
+        float bottom = numberTop + numberSize.Height + 6;
+        using (var rule = new Pen(DrawingTools.Mix(BodyColor, status, .25f)))
+            g.DrawLine(rule, 20, bottom, LogicalWidth - 20, bottom);
+        return bottom + 8;
+    }
+
     private RectangleF ChartBounds()
     {
         float bottom = LogicalHeight - 78;
-        float height = LogicalHeight >= 420 ? Math.Min(72, 30 + (LogicalHeight - 420) / 6f) : 26;
+        float height = LogicalHeight >= 380 ? Math.Min(110, 46 + (LogicalHeight - 380) / 4f) : 26;
         return new RectangleF(22, bottom - height, LogicalWidth - 44, height);
     }
 
@@ -2354,7 +2430,7 @@ internal sealed class MonitorCard : Control
         {
             // Roomy cards get a framed latency panel with a peak marker and timeout ticks.
             using (var panel = DrawingTools.Rounded(frame, 8))
-            using (var panelFill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .035f)))
+            using (var panelFill = new SolidBrush(DrawingTools.Mix(BodyColor, _theme.Background, .35f)))
             using (var panelEdge = new Pen(DrawingTools.Mix(_theme.Card, _theme.Border, .7f)))
             {
                 g.FillPath(panelFill, panel);
@@ -2378,10 +2454,11 @@ internal sealed class MonitorCard : Control
         }
         var saved = g.Save();
         g.SetClip(new RectangleF(left, top - 3, right - left + 3, bottom - top + 6), CombineMode.Intersect);
-        using var stroke = new Pen(_theme.Accent, 1.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var dot = new SolidBrush(_theme.Accent);
+        Color line = _status == "Offline" ? _theme.Offline : _status == "Online" ? _theme.Online : _theme.Accent;
+        using var stroke = new Pen(line, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var dot = new SolidBrush(line);
         using var fill = new LinearGradientBrush(new PointF(0, top), new PointF(0, bottom),
-            Color.FromArgb(44, _theme.Accent), Color.FromArgb(0, _theme.Accent));
+            Color.FromArgb(70, line), Color.FromArgb(0, line));
 
         var curve = new List<PointF>(capacity * 6);
         void FinishSegment()
