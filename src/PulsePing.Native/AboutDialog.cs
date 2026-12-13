@@ -10,12 +10,11 @@ internal sealed class AboutDialog : Form
 
     private readonly AppTheme _theme;
     private readonly AboutHero _hero;
+    private readonly SecurityCard _security;
     private readonly CreditsCard _credits;
     private readonly List<FeatureTile> _tiles = [];
     private readonly System.Windows.Forms.Timer _animationTimer = new() { Interval = 16 };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly TableLayoutPanel _content;
-    private readonly Panel _viewport;
 
     public AboutDialog(AppTheme theme, Icon? appIcon)
     {
@@ -23,127 +22,100 @@ internal sealed class AboutDialog : Form
         SuspendLayout();
         Text = "About Netping Pro";
         StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
         Font = Typography.Interface(10f);
         BackColor = theme.Background;
         ForeColor = theme.Foreground;
-        ClientSize = new Size(720, 860);
-        MinimumSize = new Size(620, 520);
+        ClientSize = new Size(720, 716);
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
         if (appIcon is not null) Icon = appIcon;
 
+        // Fixed, non-scrolling layout: banner, feature grid, security, credits, footer.
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
-            BackColor = theme.Background, Margin = Padding.Empty
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
+            BackColor = theme.Background, Margin = Padding.Empty, Padding = Padding.Empty
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 232));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 176));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 222));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 122));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
 
         _hero = new AboutHero(theme) { Dock = DockStyle.Fill, Margin = Padding.Empty };
         root.Controls.Add(_hero, 0, 0);
 
-        _viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, BackColor = theme.Background };
-        root.Controls.Add(_viewport, 0, 1);
-        _content = new TableLayoutPanel
-        {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1, RowCount = 0, Padding = new Padding(26, 22, 26, 14),
-            Margin = Padding.Empty, BackColor = theme.Background
-        };
-        _content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _viewport.Controls.Add(_content);
-
-        AddRow(Caption("WHAT NETPING PRO DOES"));
         var grid = new TableLayoutPanel
         {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
-            ColumnCount = 2, RowCount = 0, Margin = new Padding(0, 0, 0, 18), BackColor = theme.Background,
-            GrowStyle = TableLayoutPanelGrowStyle.AddRows
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2,
+            Margin = new Padding(22, 16, 22, 0), BackColor = theme.Background
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int column = 0; column < 3; column++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.333f));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         (string Glyph, string Title, string Body)[] features =
         [
-            ("\uE9D9", "Live monitoring", "Watch up to six hosts side by side, probed every second by default."),
-            ("\uE9D2", "Latency history", "Smooth live charts, response logs, averages and packet loss per host."),
-            ("\uE774", "Visual traceroute", "See every router on the path, with names, network types and added delay."),
-            ("\uEA8F", "Outage alerts", "Desktop and email alerts when a host goes down or comes back."),
-            ("\uE718", "Pin and pop out", "Float any monitor in its own window, pinned above everything else."),
-            (DistributionChannel.AllowsGitHubUpdates ? "\uE895" : "\uE719",
-                DistributionChannel.AllowsGitHubUpdates ? "Stays up to date" : "Updates from the Store",
-                DistributionChannel.AllowsGitHubUpdates
-                    ? "Checks for new releases on launch, plus host import and export."
-                    : "Microsoft Store keeps it current. Import and export host lists anytime.")
+            ("\uE9D9", "Live monitoring", "Up to six hosts side by side, probed every second."),
+            ("\uE9D2", "Latency history", "Live charts, response logs, averages and packet loss."),
+            ("\uE774", "Visual traceroute", "Every router on the path, with names and added delay."),
+            ("\uEA8F", "Outage alerts", "Desktop and email alerts when hosts go down or recover."),
+            ("\uE718", "Pin and pop out", "Float any monitor in its own window, pinned on top."),
+            ("\uE895", "Always up to date", DistributionChannel.AllowsGitHubUpdates
+                ? "Checks for a new release each time it starts."
+                : "Microsoft Store delivers every update automatically.")
         ];
         for (int i = 0; i < features.Length; i++)
         {
-            var tile = new FeatureTile(theme, features[i].Glyph, features[i].Title, features[i].Body, i * .07f)
+            var tile = new FeatureTile(theme, features[i].Glyph, features[i].Title, features[i].Body, i * .06f)
             {
-                Dock = DockStyle.Fill, Height = 88,
-                Margin = new Padding(i % 2 == 0 ? 0 : 6, 0, i % 2 == 0 ? 6 : 0, 12)
+                Dock = DockStyle.Fill,
+                Margin = new Padding(i % 3 == 0 ? 0 : 5, 0, i % 3 == 2 ? 0 : 5, 10)
             };
             _tiles.Add(tile);
-            grid.Controls.Add(tile, i % 2, i / 2);
+            grid.Controls.Add(tile, i % 3, i / 3);
         }
-        AddRow(grid);
+        root.Controls.Add(grid, 0, 1);
 
-        AddRow(Caption("PRIVACY BY DESIGN"));
-        var privacy = new FeatureTile(theme, "\uE72E", "Your network stays yours",
-            "Netping Pro pings only the addresses you enter. It never scans ranges, discovers devices or sends telemetry. " +
-            (DistributionChannel.AllowsGitHubUpdates
-                ? "Startup update checks contact GitHub without sending monitored addresses or ping history."
-                : "Microsoft Store manages updates, so this edition never contacts GitHub."),
-            .45f, highlight: true)
-        { Dock = DockStyle.Top, Height = 98, Margin = new Padding(0, 0, 0, 18) };
-        _tiles.Add(privacy);
-        AddRow(privacy);
+        _security = new SecurityCard(theme) { Dock = DockStyle.Fill, Margin = new Padding(22, 2, 22, 10) };
+        root.Controls.Add(_security, 0, 2);
 
         var website = new PillButton
         {
-            Text = "Visit website", Glyph = "\uE774", Size = new Size(168, 40), Margin = Padding.Empty,
+            Text = "Visit website", Glyph = "\uE774", Size = new Size(160, 38), Margin = Padding.Empty,
             Font = Typography.Interface(10f, FontStyle.Bold), FillColor = theme.Accent,
             HoverColor = theme.AccentHover, TextColor = Color.White,
             BackColor = DrawingTools.Mix(theme.Card, theme.Accent, .035f),
             AccessibleName = "Visit the Netping Pro website", AccessibleDescription = WebsiteUrl
         };
         website.Click += (_, _) => OpenWebsite();
-        _credits = new CreditsCard(theme, website) { Dock = DockStyle.Top, Height = 136, Margin = new Padding(0, 0, 0, 4) };
-        AddRow(_credits);
+        new ToolTip().SetToolTip(website, WebsiteUrl);
+        _credits = new CreditsCard(theme, website) { Dock = DockStyle.Fill, Margin = new Padding(22, 0, 22, 0) };
+        root.Controls.Add(_credits, 0, 3);
 
-        var footer = new TableLayoutPanel
+        var footer = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1,
-            Padding = new Padding(24, 12, 24, 16), Margin = Padding.Empty, BackColor = theme.Background
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Padding = new Padding(0, 14, 22, 0), Margin = Padding.Empty, BackColor = theme.Background
         };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var close = new PillButton
         {
-            Text = "Close", Size = new Size(112, 40), Margin = Padding.Empty,
+            Text = "Close", Size = new Size(112, 38), Margin = Padding.Empty,
             Font = Typography.Interface(10f, FontStyle.Bold), FillColor = theme.Card,
             HoverColor = DrawingTools.Mix(theme.Card, theme.Accent, .1f), TextColor = theme.Foreground,
             BackColor = theme.Background, DialogResult = DialogResult.OK
         };
-        new ToolTip().SetToolTip(website, WebsiteUrl);
-        footer.Controls.Add(close, 1, 0);
-        root.Controls.Add(footer, 0, 2);
+        footer.Controls.Add(close);
+        root.Controls.Add(footer, 0, 4);
         AcceptButton = close;
         CancelButton = close;
         ActiveControl = close;
 
-        _viewport.ClientSizeChanged += (_, _) => FitContent();
         Shown += (_, _) =>
         {
-            Rectangle area = Screen.FromControl(this).WorkingArea;
-            Size = new Size(Math.Min(Width, area.Width - 24), Math.Min(Height, area.Height - 24));
-            FitContent();
-            ActiveControl = close;
-            _viewport.AutoScrollPosition = Point.Empty;
             _clock.Restart();
             _animationTimer.Start();
         };
@@ -159,6 +131,8 @@ internal sealed class AboutDialog : Form
         float t = (float)_clock.Elapsed.TotalSeconds;
         _hero.Time = t;
         _hero.Invalidate();
+        _security.Time = t;
+        _security.Invalidate();
         _credits.Time = t;
         _credits.Invalidate();
         foreach (var tile in _tiles)
@@ -188,31 +162,6 @@ internal sealed class AboutDialog : Form
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int valueSize);
-
-    private void FitContent()
-    {
-        // Reserve the scrollbar gutter even before it appears, avoiding reflow loops.
-        int width = Math.Max(1, _viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
-        if (_content.Width != width || _content.MaximumSize.Width != width)
-        {
-            _content.MaximumSize = new Size(width, 0);
-            _content.MinimumSize = new Size(width, 0);
-            _content.Width = width;
-        }
-    }
-
-    private void AddRow(Control control)
-    {
-        int row = _content.RowCount++;
-        _content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _content.Controls.Add(control, 0, row);
-    }
-
-    private Label Caption(string text) => new()
-    {
-        Text = text, Font = Typography.Interface(8.5f, FontStyle.Bold), ForeColor = _theme.Muted,
-        AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 10), UseMnemonic = false
-    };
 
     protected override void Dispose(bool disposing)
     {
@@ -259,6 +208,7 @@ internal sealed class AboutDialog : Form
             var g = e.Graphics;
             float scale = DeviceDpi / 96f;
             float w = Width / scale, h = Height / scale;
+            if (w < 40 || h < 40) { e.Graphics.Clear(BackColor); return; }
             g.ScaleTransform(scale, scale);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -270,7 +220,7 @@ internal sealed class AboutDialog : Form
                 g.FillRectangle(back, 0, 0, w, h);
 
             float t = Time;
-            var logoCenter = new PointF(92, h / 2f - 12);
+            var logoCenter = new PointF(86, h / 2f);
 
             // A slow, soft light drifts across the right of the banner.
             float drift = (float)Math.Sin(t * .35) * 40;
@@ -300,10 +250,10 @@ internal sealed class AboutDialog : Form
             }
             float enter = Smooth(t / .5f);
             using (var ring = new Pen(Alpha(Color.White, .14f * enter), 1f))
-                g.DrawEllipse(ring, logoCenter.X - 60, logoCenter.Y - 60, 120, 120);
+                g.DrawEllipse(ring, logoCenter.X - 56, logoCenter.Y - 56, 112, 112);
 
             // Logo fades in with a small settle, then stays still.
-            float size = 92 * (.96f + .04f * enter);
+            float size = 84 * (.96f + .04f * enter);
             if (_logo is not null)
             {
                 using var attributes = new System.Drawing.Imaging.ImageAttributes();
@@ -315,7 +265,7 @@ internal sealed class AboutDialog : Form
             // Title block fades up once, shortly after the logo.
             float text = Smooth((t - .12f) / .5f);
             float offset = (1 - text) * 8;
-            float left = 172;
+            float left = 166;
             using var title = Pixel("Segoe UI Variable Display", 28f, FontStyle.Bold);
             using var tagline = Pixel("Segoe UI Variable Text", 11.5f);
             using var titleBrush = new SolidBrush(Alpha(Color.White, text));
@@ -323,7 +273,7 @@ internal sealed class AboutDialog : Form
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.FormatFlags |= StringFormatFlags.NoWrap;
             format.Trimming = StringTrimming.EllipsisCharacter;
-            float top = h / 2f - 62;
+            float top = h / 2f - 54;
             g.DrawString("Netping Pro", title, titleBrush, new RectangleF(left + offset, top, w - left - 20, 50), format);
             g.DrawString("Real-time network monitoring for Windows", tagline, taglineBrush,
                 new RectangleF(left + offset, top + 50, w - left - 20, 24), format);
@@ -331,9 +281,7 @@ internal sealed class AboutDialog : Form
             float pills = Smooth((t - .28f) / .5f);
             float pillX = left + (1 - pills) * 8;
             float pillY = top + 84;
-            pillX = DrawPill(g, pillX, pillY, $"Version {UpdateChecker.CurrentVersionText}", pills, strong: true);
-            pillX = DrawPill(g, pillX + 8, pillY, DistributionChannel.AllowsGitHubUpdates ? "Direct download" : "Microsoft Store", pills, strong: false);
-            DrawPill(g, pillX + 8, pillY, "Free", pills, strong: false);
+            DrawPill(g, pillX, pillY, $"Version {UpdateChecker.CurrentVersionText}", pills, strong: true);
 
             using var edge = new Pen(Color.FromArgb(40, 255, 255, 255));
             g.DrawLine(edge, 0, h - .5f, w, h - .5f);
@@ -470,16 +418,17 @@ internal sealed class AboutDialog : Form
             var g = e.Graphics;
             float scale = DeviceDpi / 96f;
             float w = Width / scale, h = Height / scale;
+            if (w < 40 || h < 40) { e.Graphics.Clear(BackColor); return; }
             g.Clear(BackColor);
             g.ScaleTransform(scale, scale);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             float r = _reveal;
             if (r <= 0) return;
-            float lift = (1 - r) * 10 - _hover * 2;
+            float lift = (1 - r) * 8 - _hover * 1.5f;
             Color Fade(Color color) => DrawingTools.Mix(_theme.Background, color, r);
 
-            var rect = new RectangleF(.5f, 2.5f + lift, w - 1, h - 5);
+            var rect = new RectangleF(.5f, 2f + lift, w - 1, h - 4);
             Color card = _highlight ? DrawingTools.Mix(_theme.Card, _theme.Online, .07f) : _theme.Card;
             using (var path = DrawingTools.Rounded(rect, 10))
             {
@@ -491,28 +440,130 @@ internal sealed class AboutDialog : Form
             }
 
             Color tone = _highlight ? _theme.Online : _theme.Accent;
-            var icon = new RectangleF(rect.X + 14, rect.Y + 14, 38, 38);
-            using (var iconPath = DrawingTools.Rounded(icon, 10))
+            var icon = new RectangleF(rect.X + 12, rect.Y + 11, 28, 28);
+            using (var iconPath = DrawingTools.Rounded(icon, 8))
             using (var iconFill = new SolidBrush(Fade(DrawingTools.Mix(card, tone, .13f + _hover * .07f))))
                 g.FillPath(iconFill, iconPath);
             if (CardActionButton.IconFontFamily is string family)
             {
-                using var glyphFont = Pixel(family, 12.5f);
+                using var glyphFont = Pixel(family, 10.5f);
                 using var glyphBrush = new SolidBrush(Fade(tone));
                 using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                 g.DrawString(_glyph, glyphFont, glyphBrush, new RectangleF(icon.X, icon.Y + .5f, icon.Width, icon.Height), center);
             }
 
-            float textLeft = icon.Right + 14;
-            float textWidth = Math.Max(10, rect.Right - textLeft - 14);
-            using var titleFont = Pixel("Segoe UI Variable Text", 10.5f, FontStyle.Bold);
-            using var bodyFont = Pixel("Segoe UI Variable Text", 9f);
+            // Compact tile: icon and title on one line, description underneath.
+            float textLeft = icon.Right + 10;
+            float textWidth = Math.Max(10, rect.Right - textLeft - 10);
+            using var titleFont = Pixel("Segoe UI Variable Text", 10f, FontStyle.Bold);
+            using var bodyFont = Pixel("Segoe UI Variable Text", 8.5f);
             using var titleBrush = new SolidBrush(Fade(_theme.Foreground));
             using var bodyBrush = new SolidBrush(Fade(_theme.Muted));
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.Trimming = StringTrimming.EllipsisWord;
-            g.DrawString(_title, titleFont, titleBrush, new RectangleF(textLeft, rect.Y + 15, textWidth, 20), format);
-            g.DrawString(_body, bodyFont, bodyBrush, new RectangleF(textLeft, rect.Y + 39, textWidth, rect.Bottom - rect.Y - 47), format);
+            g.DrawString(_title, titleFont, titleBrush, new RectangleF(textLeft, icon.Y + 6, textWidth, 20), format);
+            g.DrawString(_body, bodyFont, bodyBrush,
+                new RectangleF(rect.X + 13, icon.Bottom + 7, rect.Width - 24, rect.Bottom - icon.Bottom - 8), format);
+        }
+    }
+
+    // ------------------------------------------------------------------ security
+
+    private sealed class SecurityCard : Control
+    {
+        private readonly AppTheme _theme;
+        private readonly string _detail;
+        private static readonly string[] Promises = ["Only hosts you add", "No network scanning", "No telemetry or tracking"];
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public float Time { get; set; }
+
+        public SecurityCard(AppTheme theme)
+        {
+            _theme = theme;
+            _detail = DistributionChannel.AllowsGitHubUpdates
+                ? "Update checks ask GitHub for the latest version only. Your hosts and ping history never leave this PC."
+                : "Updates come only from Microsoft Store. Your hosts and ping history never leave this PC.";
+            AccessibleRole = AccessibleRole.StaticText;
+            AccessibleName = "Private and secure by design";
+            AccessibleDescription = string.Join(". ", Promises) + ". " + _detail;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = theme.Background;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            float scale = DeviceDpi / 96f;
+            float w = Width / scale, h = Height / scale;
+            if (w < 40 || h < 40) { e.Graphics.Clear(BackColor); return; }
+            g.Clear(BackColor);
+            g.ScaleTransform(scale, scale);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float r = Smooth((Time - .5f) / .5f);
+            if (r <= 0) return;
+            Color Fade(Color color) => DrawingTools.Mix(_theme.Background, color, r);
+            Color safe = _theme.Online;
+
+            var rect = new RectangleF(.5f, .5f + (1 - r) * 6, w - 1, h - 1);
+            using (var path = DrawingTools.Rounded(rect, 12))
+            {
+                using var fill = new LinearGradientBrush(rect,
+                    Fade(DrawingTools.Mix(_theme.Card, safe, .13f)), Fade(_theme.Card), 0f);
+                g.FillPath(fill, path);
+                using var border = new Pen(Fade(DrawingTools.Mix(_theme.Border, safe, .5f)));
+                g.DrawPath(border, path);
+            }
+
+            // Shield badge: a solid green disc with a white shield, ringed by a soft halo.
+            var badge = new RectangleF(rect.X + 20, rect.Y + (rect.Height - 58) / 2, 58, 58);
+            using (var halo = new SolidBrush(Fade(DrawingTools.Mix(_theme.Card, safe, .16f))))
+                g.FillEllipse(halo, RectangleF.Inflate(badge, 6, 6));
+            using (var disc = new LinearGradientBrush(badge, Fade(DrawingTools.Mix(safe, Color.White, .12f)),
+                Fade(DrawingTools.Mix(safe, Color.Black, .18f)), 60f))
+                g.FillEllipse(disc, badge);
+            if (CardActionButton.IconFontFamily is string family)
+            {
+                using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                using var shield = Pixel(family, 19f);
+                using var white = new SolidBrush(Fade(Color.White));
+                g.DrawString("\uEA18", shield, white, new RectangleF(badge.X, badge.Y + 1, badge.Width, badge.Height), center);
+            }
+
+            float left = badge.Right + 22;
+            float width = Math.Max(10, rect.Right - left - 18);
+            using var titleFont = Pixel("Segoe UI Variable Text", 11f, FontStyle.Bold);
+            using var detailFont = Pixel("Segoe UI Variable Text", 8.8f);
+            using var title = new SolidBrush(Fade(_theme.Foreground));
+            using var muted = new SolidBrush(Fade(_theme.Muted));
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.Trimming = StringTrimming.EllipsisWord;
+            g.DrawString("Private and secure by design", titleFont, title, new RectangleF(left, rect.Y + 15, width, 20), format);
+            g.DrawString(_detail, detailFont, muted, new RectangleF(left, rect.Y + 38, width, 18), format);
+
+            // Three promises as check-marked chips.
+            using var chipFont = Pixel("Segoe UI Variable Text", 8.5f, FontStyle.Bold);
+            using var checkFont = CardActionButton.IconFontFamily is string checkFamily ? Pixel(checkFamily, 7.5f) : null;
+            float x = left;
+            float y = rect.Y + rect.Height - 38;
+            foreach (string promise in Promises)
+            {
+                SizeF text = g.MeasureString(promise, chipFont, PointF.Empty, StringFormat.GenericTypographic);
+                var chip = new RectangleF(x, y, text.Width + 40, 24);
+                if (chip.Right > rect.Right - 14) break;
+                using (var chipPath = DrawingTools.Rounded(chip, 12))
+                {
+                    using var chipFill = new SolidBrush(Fade(DrawingTools.Mix(_theme.Card, safe, .14f)));
+                    g.FillPath(chipFill, chipPath);
+                }
+                using var tone = new SolidBrush(Fade(safe));
+                if (checkFont is not null)
+                    g.DrawString("\uE73E", checkFont, tone, chip.X + 10, chip.Y + 6.5f, StringFormat.GenericTypographic);
+                using var chipText = new SolidBrush(Fade(DrawingTools.Mix(_theme.Foreground, safe, .25f)));
+                g.DrawString(promise, chipFont, chipText, chip.X + 28, chip.Y + (chip.Height - text.Height) / 2f, StringFormat.GenericTypographic);
+                x = chip.Right + 8;
+            }
         }
     }
 
@@ -520,7 +571,7 @@ internal sealed class AboutDialog : Form
 
     private sealed class CreditsCard : Control
     {
-        private const float TopBand = 88;
+        private const float TopBand = 74;
         private readonly AppTheme _theme;
         private readonly Control _action;
         private bool _hovered;
@@ -562,6 +613,7 @@ internal sealed class AboutDialog : Form
             var g = e.Graphics;
             float scale = DeviceDpi / 96f;
             float w = Width / scale, h = Height / scale;
+            if (w < 40 || h < 40) { e.Graphics.Clear(BackColor); return; }
             g.Clear(BackColor);
             g.ScaleTransform(scale, scale);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -573,6 +625,7 @@ internal sealed class AboutDialog : Form
 
             var rect = new RectangleF(.5f, .5f, w - 1, h - 1);
             Color card = DrawingTools.Mix(_theme.Card, _theme.Accent, .035f);
+            if (rect.Height < TopBand + 30) return;
             using (var path = DrawingTools.Rounded(rect, 12))
             {
                 using var fill = new SolidBrush(Fade(card));
@@ -585,8 +638,8 @@ internal sealed class AboutDialog : Form
             using var small = Pixel("Segoe UI Variable Text", 9f);
             using var muted = new SolidBrush(Fade(_theme.Muted));
             var format = StringFormat.GenericTypographic;
-            g.DrawString("CREATED BY", caption, muted, rect.X + 24, rect.Y + 20, format);
-            DrawWordmark(g, new PointF(rect.X + 22, rect.Y + 38), r);
+            g.DrawString("CREATED BY", caption, muted, rect.X + 24, rect.Y + 14, format);
+            DrawWordmark(g, new PointF(rect.X + 22, rect.Y + 30), r);
 
             using (var divider = new Pen(Fade(_theme.Border)))
                 g.DrawLine(divider, rect.X + 24, rect.Y + TopBand + 8, rect.Right - 24, rect.Y + TopBand + 8);
@@ -594,7 +647,7 @@ internal sealed class AboutDialog : Form
             rights.Trimming = StringTrimming.EllipsisCharacter;
             rights.FormatFlags |= StringFormatFlags.NoWrap;
             g.DrawString("Publisher: Shubham Kasar   ·   © 2026 Shubham Kasar. All rights reserved.", small, muted,
-                new RectangleF(rect.X + 24, rect.Y + TopBand + 20, rect.Width - 48, 20), rights);
+                new RectangleF(rect.X + 24, rect.Y + TopBand + 19, rect.Width - 48, 20), rights);
         }
 
         // "Kasar" in the text colour with an aurora-gradient X, matching the KasarX website wordmark.
@@ -603,7 +656,7 @@ internal sealed class AboutDialog : Form
         {
             _turn += ((_hovered ? 1f : 0f) - _turn) * .18f;
             using var family = new FontFamily("Segoe UI Variable Display");
-            const float size = 36f;
+            const float size = 32f;
             var format = StringFormat.GenericTypographic;
             using var kasar = new GraphicsPath();
             kasar.AddString("Kasar", family, (int)FontStyle.Bold, size, origin, format);

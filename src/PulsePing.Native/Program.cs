@@ -90,6 +90,9 @@ internal static class DrawingTools
     {
         var path = new GraphicsPath();
         float diameter = Math.Min(radius * 2, Math.Min(rect.Width, rect.Height));
+        // A control can be painted at zero size mid-layout; GDI+ rejects zero-sized arcs.
+        if (rect.Width <= 0 || rect.Height <= 0) return path;
+        if (diameter <= 0) { path.AddRectangle(rect); return path; }
         var arc = new RectangleF(rect.X, rect.Y, diameter, diameter);
         path.AddArc(arc, 180, 90);
         arc.X = rect.Right - diameter;
