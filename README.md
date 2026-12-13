@@ -4,12 +4,17 @@ Netping Pro was previously known as PulsePing.
 
 Netping Pro is a native Windows application for monitoring the reachability, latency, and packet-loss behavior of individual network hosts. It was created and developed by Shubham Kasar.
 
-Netping Pro is intentionally focused: it sends ICMP echo requests only to hostnames or IP addresses explicitly entered by the user. It does not contain an IP-range scanner, subnet discovery, or automatic network-discovery capability.
+Netping Pro monitors user-selected hosts and traces routes to one selected destination at a time.
 
 ## Features
 
 - Monitor several explicitly entered hosts at the same time.
-- Animated response stream with recent latency history.
+- Animated ping responses and recent latency history.
+- Session status history and configurable desktop or STARTTLS email outage alerts.
+- Optional local JSON Lines probe logging.
+- Export host lists as Excel, text or JSON. Scan Word, Excel and text files locally for IP addresses to add as paused monitors.
+- Saved host aliases and named favorite sets that load paused for review.
+- Cancellable traceroute with a live animated hop diagram and text results.
 - Average latency, packet-loss, and interval statistics.
 - Pause and resume each monitor independently.
 - Open a host in an independent pop-out window.
@@ -39,7 +44,7 @@ GitHub Actions also builds the same unsigned artifact for every push and pull re
 ## Microsoft Store development channel
 
 Store packaging preparation is documented in [docs/store-deployment.md](docs/store-deployment.md).
-This release uses version 1.6.0 (Microsoft Store package 1.6.0.0).
+This release uses version 2.0.1 (Microsoft Store package 2.0.1.0).
 Store builds use Microsoft Store-managed updates and disable the GitHub updater.
 The features and update behavior described above otherwise refer to the standalone edition.
 
@@ -68,3 +73,11 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 Netping Pro is free and open-source software licensed under the [GNU General Public License v3.0](LICENSE).
 
 Copyright (c) 2026 Shubham Kasar.
+
+## User guide
+
+The [Netping Pro user guide](output/pdf/Netping-Pro-User-Guide.pdf) covers the current development preview. When user-facing features or controls change, update the revision and relevant sections in [the editable guide source](docs/build_netping_user_guide.py), then regenerate the PDF with Python and ReportLab.
+
+```powershell
+python docs/build_netping_user_guide.py
+```

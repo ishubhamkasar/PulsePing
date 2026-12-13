@@ -13,7 +13,7 @@
     <Authors>Shubham Kasar</Authors>
     <Company>Shubham Kasar</Company>
     <Description>Netping Pro native Windows multi-host ICMP monitoring application.</Description>
-    <Version>1.6.0</Version>
+    <Version>2.0.1</Version>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ishubhamkasar/PulsePing</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

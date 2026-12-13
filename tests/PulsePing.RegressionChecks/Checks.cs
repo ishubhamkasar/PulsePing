@@ -75,7 +75,7 @@ internal static partial class Checks
         SynchronizationContext.SetSynchronizationContext(Ui);
         root = Path.Combine(Path.GetTempPath(), "PulsePing-regressions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        (string Name, Action Body)[] cases = defects ? Defects() : [.. Baseline(), .. Defects().Take(5), .. Lifecycle(), .. Ownership()];
+        (string Name, Action Body)[] cases = defects ? Defects() : [.. Baseline(), .. Defects().Take(5), .. Lifecycle(), .. Ownership(), .. MonitorToolChecks()];
         Console.WriteLine(defects
             ? "KNOWN DEFECTS: assertions describe repaired behavior; failures remain failures (exit 1)."
             : "BASELINE + WS02 + WS03: characterization and repaired lifecycle regression checks.");
@@ -204,6 +204,109 @@ internal static partial class Checks
         {
             using var card = Card(); card.LoadDefinition(new("127.0.0.1", 0, 99999, true));
             Assert(card.GetDefinition() == new HostDefinition("127.0.0.1", 1, 5000, true), "Timing clamp changed");
+        }),
+        ("compact dashboard reflows inside the original window bounds", () =>
+        {
+            using var form = new MainForm();
+            Call(form, "OnLoad", EventArgs.Empty);
+            Call(form, "LayoutToolbar");
+            Call(form, "LayoutCards");
+            var bounds = form.Bounds;
+            var board = Field<Panel>(form, "_board");
+            var initialCards = Cards(form);
+            Assert(initialCards.All(card => Field<bool>(card, "ShowResponseTimestamps")),
+                "Wide monitor panels should show response timestamps.");
+            Assert(form.ClientSize.Width >= 2 * form.ClientSize.Height &&
+                initialCards.All(card => card.Width > card.Height),
+                "The startup window and both monitor panes should be landscape.");
+            foreach (var card in initialCards)
+            {
+                var footer = ((Rectangle Address, Rectangle Ping, Rectangle Pause))Call(card, "FooterBounds")!;
+                var input = Field<TextBox>(card, "_address");
+                var ping = Field<Button>(card, "_pingButton");
+                Assert(footer.Address.Left == Field<int>(card, "LogicalWidth") - footer.Ping.Right &&
+                    footer.Ping.Left > footer.Address.Right &&
+                    Math.Abs((2 * input.Top + input.Height) - (2 * ping.Top + ping.Height)) <= 3,
+                    "The address field and Ping button should share a centerline and consistent spacing.");
+            }
+            Assert(initialCards[0].Location == Point.Empty &&
+                initialCards[1].Right == board.ClientSize.Width &&
+                initialCards[1].Bottom == board.ClientSize.Height &&
+                initialCards[1].Left - initialCards[0].Right is >= 1 and <= 2,
+                "The dashboard must meet the viewport edges with only a thin interior divider.");
+            using (Detach(form, initialCards[1]))
+                Assert(initialCards[0].Bounds == board.ClientRectangle,
+                    "A single docked monitor must fill the dashboard.");
+            var first = Cards(form)[0];
+            int initialHeight = first.Height;
+            Call(form, "AddCard", false, null!);
+            var cards = Cards(form);
+            Assert(form.Bounds == bounds && cards.Count == 3 && cards[2].Top > first.Top &&
+                first.Height < initialHeight, $"Window {bounds} -> {form.Bounds}, first {initialHeight} -> {first.Bounds}, third {cards[2].Bounds}.");
+            Call(form, "AddCard", false, null!);
+            Assert(form.Bounds == bounds && Cards(form).Count == 4 &&
+                Cards(form).All(card => board.ClientRectangle.Contains(card.Bounds)) &&
+                board.AutoScrollMinSize.Height == board.ClientSize.Height,
+                "Four monitors should fit in the landscape dashboard without scrolling.");
+            Call(form, "UseSideBySide");
+            var sideBySide = Cards(form);
+            Assert(form.Bounds == bounds && sideBySide.All(card => card.Top == 0) &&
+                sideBySide.Zip(sideBySide.Skip(1)).All(pair => pair.First.Right < pair.Second.Left) &&
+                sideBySide.Max(card => card.Width) - sideBySide.Min(card => card.Width) <= 1 &&
+                sideBySide[^1].Right == board.ClientSize.Width && board.AutoScrollMinSize == Size.Empty,
+                "Side-by-side mode should divide the viewport equally without scrolling.");
+            form.Width = form.MinimumSize.Width;
+            Call(form, "LayoutCards");
+            Assert(sideBySide.All(card => board.ClientRectangle.Contains(card.Bounds) &&
+                card.ClientRectangle.Contains(Field<TextBox>(card, "_address").Bounds) &&
+                card.ClientRectangle.Contains(Field<Button>(card, "_pingButton").Bounds)),
+                "Four equal columns and their controls should fit at minimum width.");
+            form.Bounds = bounds;
+            Call(form, "SetLayoutColumns", 2);
+            form.Height = form.MinimumSize.Height;
+            Call(form, "LayoutCards");
+            Assert(Cards(form).All(card => board.ClientRectangle.Contains(card.Bounds)) &&
+                board.AutoScrollMinSize.Height == board.ClientSize.Height,
+                $"Four monitors should fit at minimum height. Viewport={board.ClientSize}, scroll area={board.AutoScrollMinSize}.");
+            foreach (var card in Cards(form))
+            {
+                var input = Field<TextBox>(card, "_address");
+                var ping = Field<Button>(card, "_pingButton");
+                Assert(card.ClientRectangle.Contains(input.Bounds) && card.ClientRectangle.Contains(ping.Bounds) &&
+                    input.Right < ping.Left && input.Font.Size < 11f && ping.Font.Size < 9.5f,
+                    "Compact host controls must fit inside each pane.");
+            }
+            form.Bounds = bounds;
+            Call(form, "SetLayoutColumns", 1);
+            Assert(form.Bounds == bounds && cards.All(card => card.Left == first.Left),
+                "Choosing one column changed the window or left multiple columns.");
+            Import(form, JsonSerializer.Serialize(Definitions(64)));
+            Assert(form.Bounds == bounds && Cards(form).Count == 64 &&
+                board.AutoScrollMinSize.Height > board.ClientSize.Height,
+                "Large imports must scroll inside the current window.");
+            Call(form, "UseSideBySide");
+            var dense = Cards(form);
+            Assert(!board.AutoScroll && dense.Count == 64 &&
+                dense.All(card => card.Width > 0 && board.ClientRectangle.Contains(card.Bounds)) &&
+                dense[^1].Right == board.ClientSize.Width && dense.Max(card => card.Width) - dense.Min(card => card.Width) <= 1,
+                $"Expected 64 equal columns without scrollbars. AutoScroll={board.AutoScroll}; viewport={board.ClientRectangle}; first={dense[0].Bounds}; last={dense[^1].Bounds}; widths={dense.Min(card => card.Width)}–{dense.Max(card => card.Width)}.");
+            Assert(dense.All(card => !Field<bool>(card, "ShowResponseTimestamps")),
+                "Narrow columns must leave room for ping results by hiding timestamps.");
+        }),
+        ("bulk monitoring pauses and resumes detached monitors without starting blanks", () =>
+        {
+            using var form = new MainForm();
+            var blank = Cards(form)[0];
+            var active = Card();
+            Field<TextBox>(active, "_address").Text = "127.0.0.1";
+            form.RegisterCard(active);
+            using var popup = Detach(form, active);
+            Call(form, "ToggleAllMonitors");
+            Assert(Session(active).Paused && Session(blank).Target.Length == 0,
+                "Bulk pause missed a detached monitor or changed an empty slot.");
+            Call(form, "ToggleAllMonitors");
+            Assert(!Session(active).Paused && ControlledPing.Requests.Count == 1 &&
+                Session(blank).Target.Length == 0, "Bulk start did not resume only the configured monitor.");
         })
     ];
 

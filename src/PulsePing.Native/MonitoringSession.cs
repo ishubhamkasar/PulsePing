@@ -161,8 +161,6 @@ internal sealed class MonitorSession : IDisposable
         string target = Target;
         using var request = new CancellationTokenSource();
         _request = request;
-        Status = "Waiting";
-        Changed?.Invoke(false);
         try
         {
             ProbeResult result;
@@ -175,11 +173,6 @@ internal sealed class MonitorSession : IDisposable
             catch (OperationCanceledException)
             {
                 VerifyAccess();
-                if (!_disposed && generation == _generation && ReferenceEquals(_request, request))
-                {
-                    Status = "Waiting";
-                    Changed?.Invoke(false);
-                }
                 return; // Cancellation is not packet loss.
             }
             catch (Exception) { result = new(false, 0); }

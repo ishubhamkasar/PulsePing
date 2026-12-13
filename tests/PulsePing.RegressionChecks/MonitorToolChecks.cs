@@ -1,0 +1,178 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using PulsePingNative;
+
+namespace PulsePingChecks;
+
+internal static partial class Checks
+{
+    private static (string, Action)[] MonitorToolChecks() =>
+    [
+        ("Word, text and Excel files scan unique addresses and append paused hosts", () =>
+        {
+            using var text = new MemoryStream(Encoding.UTF8.GetBytes("Ping 127.0.0.1. Repeat 127.0.0.1; IPv6 [::1]. Invalid 999.0.0.1."));
+            Assert(HostFiles.ScanAddresses(text, ".txt").SequenceEqual(["127.0.0.1", "::1"]), "Text scan did not validate or deduplicate addresses.");
+
+            using var word = new MemoryStream();
+            using (var archive = new ZipArchive(word, ZipArchiveMode.Create, leaveOpen: true))
+            using (var writer = new StreamWriter(archive.CreateEntry("word/document.xml").Open()))
+                writer.Write("""
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:body><w:p><w:r><w:t>192.0.</w:t></w:r><w:r><w:t>2.12</w:t></w:r></w:p></w:body>
+                    </w:document>
+                    """);
+            word.Position = 0;
+            Assert(HostFiles.ScanAddresses(word, ".docx").SequenceEqual(["192.0.2.12"]), "Split Word runs were not joined.");
+
+            HostDefinition[] hosts = [new("192.0.2.12", 7, 1200, true), new("::1", 1, 900, false)];
+            using var workbook = new MemoryStream();
+            HostFiles.Export(workbook, hosts, ".xlsx");
+            workbook.Position = 0;
+            var addresses = HostFiles.ScanAddresses(workbook, ".xlsx");
+            Assert(addresses.SequenceEqual(["192.0.2.12", "::1"]), "Excel exports could not be read back.");
+            using var textExport = new MemoryStream();
+            HostFiles.Export(textExport, hosts, ".txt");
+            Assert(Encoding.UTF8.GetString(textExport.ToArray()).Contains("192.0.2.12\t7\t1200\tYes"),
+                "Text export lost host settings.");
+
+            using var form = new MainForm();
+            Call(form, "AppendScannedHosts", new object[] { addresses });
+            Assert(Cards(form).Count == 2 && Cards(form).All(card => card.GetDefinition().Paused) &&
+                ControlledPing.Requests.Count == 0, "Document import did not reuse empty slots or sent a probe.");
+        }),
+        ("desktop status strips stack and dismiss independently", () =>
+        {
+            using var stack = new HostStatusToast();
+            stack.ShowStatus(new StatusEntry(DateTime.Now, "127.0.0.1", "Offline"));
+            stack.ShowStatus(new StatusEntry(DateTime.Now, "127.0.0.2", "Online"));
+            var visible = Field<List<HostStatusToastWindow>>(stack, "_visible");
+            Assert(visible.Count == 2, "The second transition replaced the first strip.");
+            var down = visible[0];
+            var up = visible[1];
+            var workArea = Screen.PrimaryScreen!.WorkingArea;
+            Assert(down.Visible && down.AccessibleName == "127.0.0.1 is down" &&
+                up.Visible && up.AccessibleName == "127.0.0.2 is up", "A transition failed to show.");
+            Assert(down.TopMost && !down.ShowInTaskbar && down.Owner is null &&
+                workArea.Contains(down.Bounds) && workArea.Right - down.Right == workArea.Bottom - down.Bottom &&
+                up.Bottom < down.Top && up.Right == down.Right,
+                "Status strips are not stacked at the desktop corner.");
+            Assert(Field<System.Windows.Forms.Timer>(down, "_dismissTimer").Interval == 30_000,
+                "The strip does not have a 30-second timeout.");
+            Call(stack, "Dismiss", down);
+            Assert(down.IsDisposed && up.Visible && workArea.Right - up.Right == workArea.Bottom - up.Bottom,
+                "Dismissing a strip also removed or failed to reposition the other strip.");
+            stack.ShowStatus(new StatusEntry(DateTime.Now, "127.0.0.1", "Online"));
+            Assert(visible.Count == 2 && visible[1].AccessibleName == "127.0.0.1 is up",
+                "A subsequent change did not add a new strip.");
+            for (int index = 3; index <= 10; index++)
+                stack.ShowStatus(new StatusEntry(DateTime.Now, $"127.0.0.{index}", "Offline"));
+            Assert(visible.Count == 4, "A burst exceeded the four-notification limit.");
+            var oldest = visible[0];
+            Call(stack, "Dismiss", oldest);
+            Assert(oldest.IsDisposed && visible.Count == 4 &&
+                visible[^1].AccessibleName == "127.0.0.5 is down",
+                "Dismissal did not promote the next queued notification within the limit.");
+        }),
+        ("status changes and alerts follow accepted probe transitions only", () =>
+        {
+            using var form = new MainForm();
+            var card = Card();
+            form.RegisterCard(card);
+            var history = Field<Queue<StatusEntry>>(form, "_statusHistory");
+            Set(form, "_popupAlerts", true);
+            var pending = Probe(card);
+            Finish(pending, 0);
+            pending = Probe(card);
+            Finish(pending, 1, IPStatus.TimedOut);
+            Assert(history.Count == 0, "A single result triggered a status notification.");
+            pending = Probe(card);
+            Finish(pending, 2, IPStatus.TimedOut);
+            pending = Probe(card);
+            Finish(pending, 3, IPStatus.TimedOut);
+            pending = Probe(card);
+            Finish(pending, 4);
+            Assert(history.Select(row => row.Status).SequenceEqual(["Offline", "Alert · loss threshold reached"]),
+                "A single success incorrectly announced recovery.");
+            pending = Probe(card);
+            Finish(pending, 5);
+            pending = Probe(card);
+            card.SetPaused(true);
+            Finish(pending, 6, IPStatus.TimedOut);
+            Assert(history.Select(row => row.Status).SequenceEqual(
+                ["Offline", "Alert · loss threshold reached", "Online", "Alert · recovered"]),
+                "The threshold repeated, recovery was lost, or stale results entered history.");
+        }),
+        ("status confirmation is consecutive, independent per host and resettable", () =>
+        {
+            var first = new MonitorHistory();
+            var second = new MonitorHistory();
+            (StatusEntry? Transition, string? Alert) Record(MonitorHistory history, string host, bool success) =>
+                history.Record(host, new PingEvent(DateTime.Now, success, 1), 2);
+            Assert(Record(first, "a", false).Transition is null && Record(second, "b", false).Transition is null,
+                "Failures on separate hosts combined into an outage.");
+            Assert(Record(first, "a", true).Transition is null && Record(first, "a", false).Transition is null,
+                "Alternating results were treated as consecutive.");
+            Assert(Record(first, "a", false).Transition?.Status == "Offline", "Second failure did not confirm DOWN.");
+            Assert(Record(first, "a", true).Transition is null && Record(first, "a", false).Transition is null &&
+                Record(first, "a", true).Transition is null && Record(first, "a", true).Transition?.Status == "Online",
+                "Recovery did not require consecutive successes.");
+            Assert(Record(first, "a", true).Transition is null, "Stable status repeated its notification.");
+            first.Reset("a");
+            Assert(Record(first, "a", true).Transition is null && Record(first, "a", true).Transition?.Status == "Online",
+                "Reset retained confirmation from an earlier session.");
+            Assert(Record(first, "new-host", false).Transition is null, "Changing targets retained the old streak.");
+        }),
+        ("aliases and favorite sets persist without changing probe targets", () =>
+        {
+            string path = Path.Combine(root, Guid.NewGuid().ToString("N") + ".library.json");
+            var library = new MonitorLibrary(path);
+            library.Aliases.Add("lab router", "127.0.0.1");
+            var saved = new HostDefinition("127.0.0.1", 3, 1200, true);
+            library.Favorites.Add(new FavoriteSet("Lab", [saved]));
+            library.Save();
+            var loaded = new MonitorLibrary(path);
+            loaded.Load();
+            Assert(loaded.Resolve("LAB ROUTER") == saved.Address &&
+                loaded.Favorites.Single().Hosts.Single() == saved, "The monitor library failed to roundtrip.");
+            using var card = Card();
+            card.ResolveAlias = loaded.Resolve;
+            Field<TextBox>(card, "_address").Text = "LAB ROUTER";
+            card.StartConfiguredMonitor();
+            Assert(ControlledPing.Requests.Single().Target == saved.Address &&
+                card.GetFavoriteDefinition().Address == saved.Address, "Alias text was used as a network address.");
+            File.WriteAllText(path, "{broken");
+            try { loaded.Load(); throw new InvalidOperationException("Malformed library was accepted."); }
+            catch (JsonException) { }
+            Assert(loaded.Favorites.Single().Hosts.Single() == saved, "Invalid data replaced the existing library.");
+        }),
+        ("probe logging flushes valid JSON lines without overwriting existing files", () =>
+        {
+            string path = Path.Combine(root, Guid.NewGuid().ToString("N") + ".jsonl");
+            var log = new ProbeLog(path);
+            var entry = new ProbeLogEntry(new DateTime(2026, 12, 1), "127.0.0.1", false, null);
+            Assert(log.TryWrite(entry), "New log did not accept a sample.");
+            log.Stop();
+            log.Completion.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Assert(JsonSerializer.Deserialize<ProbeLogEntry>(File.ReadLines(path).Single()) == entry,
+                "Probe log did not flush the accepted sample.");
+            try { _ = new ProbeLog(path); throw new InvalidOperationException("Existing log was overwritten."); }
+            catch (IOException) { }
+        }),
+        ("trace arguments are bounded and graphical hop parsing handles timeouts", () =>
+        {
+            var start = TraceRouteDialog.BuildStartInfo(IPAddress.IPv6Loopback);
+            Assert(Path.GetFileName(start.FileName).Equals("tracert.exe", StringComparison.OrdinalIgnoreCase) &&
+                !start.UseShellExecute && start.ArgumentList.SequenceEqual(["-d", "-h", "24", "-w", "750", "::1"]),
+                "Unexpected executable or trace arguments.");
+            Assert(TraceRouteDialog.TryReadHop("  2     *        *        *     Request timed out.", out int timedOut, out bool missed)
+                && timedOut == 2 && missed, "Timed-out hop was not recognized.");
+            Assert(TraceRouteDialog.TryReadHop("  3    <1 ms    <1 ms    <1 ms  127.0.0.1", out int arrived, out bool failed)
+                && arrived == 3 && !failed, "Responding hop was not recognized.");
+            Assert(!TraceRouteDialog.TryReadHop("Tracing route over a maximum of 24 hops", out _, out _) &&
+                !TraceRouteDialog.TryReadHop(" 25    1 ms", out _, out _), "A non-hop line entered the animation.");
+        })
+    ];
+}

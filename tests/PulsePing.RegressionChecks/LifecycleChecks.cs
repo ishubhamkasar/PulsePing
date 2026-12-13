@@ -59,6 +59,12 @@ internal static partial class Checks
             ControlledPing.Requests[0].Completion.SetCanceled(); Drain(task);
             Assert(Session(card).Statistics.Attempts == 0, "Cancellation counted as loss");
             Finish(Probe(card), 1); Assert(Session(card).Statistics.Attempts == 1, "Retry remained blocked");
+            var pending = Probe(card);
+            Assert(Session(card).Status == "Online", "A pending probe replaced the last known status.");
+            Finish(pending, 2, IPStatus.TimedOut);
+            pending = Probe(card);
+            Assert(Session(card).Status == "Offline", "Retry hid the previous timeout.");
+            Finish(pending, 3);
         }),
         ("L07 repeated pause/resume preserves completed history", () =>
         {
@@ -123,14 +129,13 @@ internal static partial class Checks
             var exception = Task.Run(() => { try { Session(card).Pause(); return (Exception?)null; } catch (Exception ex) { return ex; } }).Result;
             Assert(exception is InvalidOperationException && Snapshot(Session(card)) == expected, "Cross-thread mutation allowed");
         }),
-        ("L14 disposed card rejects late failure without animation", () =>
+        ("L14 disposed card rejects late failure", () =>
         {
             using var card = Card(); var task = Probe(card); int notifications = 0;
             Session(card).Changed += _ => notifications++;
-            double animation = Field<double>(card, "_lastEventAnimationSeconds");
+            card.SampleAccepted += (_, _) => notifications++;
             card.Dispose(); ControlledPing.Requests[0].Completion.SetException(new IOException("late error")); Drain(task);
-            Assert(notifications == 0 && Session(card).Statistics.Attempts == 0 &&
-                Field<double>(card, "_lastEventAnimationSeconds") == animation, "Disposed card was notified");
+            Assert(notifications == 0 && Session(card).Statistics.Attempts == 0, "Disposed card was notified");
         }),
         ("L15 bounded histories and averages retain original semantics", () =>
         {
@@ -155,13 +160,21 @@ internal static partial class Checks
                 Session(card).Statistics.AverageLatency is null && Session(card).Statistics.LossPercent == 0 &&
                 Session(card).Status == "Waiting", "Replacement retained statistics");
         }),
-        ("L17 stale response does not restart UI animation", () =>
+        ("L17 stale response does not notify the monitor card", () =>
         {
-            using var card = Card(); Finish(Probe(card), 0); var task = Probe(card);
-            card.SetPaused(true); double animation = Field<double>(card, "_lastEventAnimationSeconds");
+            using var card = Card();
+            var animation = Field<System.Windows.Forms.Timer>(card, "_responseAnimationTimer");
+            Assert(!animation.Enabled, "An idle card should not run the response animation timer.");
+            Finish(Probe(card), 0);
+            Assert(animation.Enabled, "An accepted ping should start the response animation.");
+            animation.Stop();
+            var task = Probe(card);
+            card.SetPaused(true);
+            int accepted = 0;
+            card.SampleAccepted += (_, _) => accepted++;
             string expected = Snapshot(Session(card)); Finish(task, 1);
-            Assert(Snapshot(Session(card)) == expected && Field<double>(card, "_lastEventAnimationSeconds") == animation,
-                "Stale response affected UI animation or completed history");
+            Assert(Snapshot(Session(card)) == expected && accepted == 0 && !animation.Enabled,
+                "Stale response changed completed history or notified the monitor card");
         }),
         ("L18 repeated clear and disposal are idempotent", () =>
         {
