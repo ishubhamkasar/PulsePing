@@ -246,6 +246,34 @@ internal static partial class Checks
                 Assert(Cards(form).All(card => card.Height / scale >= 330), "Startup cards are too short to show every Modern row.");
             }
         }),
+        ("the toolbar theme button switches theme in one click and styles from its menu", () =>
+        {
+            using var form = new MainForm();
+            Call(form, "OnLoad", EventArgs.Empty);
+            Call(form, "LayoutToolbar");
+            var button = Field<PillButton>(form, "_themeButton");
+            var bulk = Field<PillButton>(form, "_bulkButton");
+            Assert(button.Left > bulk.Right && button.Height == bulk.Height, "The theme button should sit after Start / pause all at the same height.");
+            Assert(!Field<AppTheme>(form, "_theme").IsDark, "Startup should be light by default.");
+            Call(button, "OnClick", EventArgs.Empty);
+            Assert(Field<AppTheme>(form, "_theme").IsDark && Field<AppSettings>(form, "_settings").DarkTheme, "One click should switch to dark and remember it.");
+            Assert(button.AccessibleName == "Switch to light theme", "The theme button should describe its next action.");
+            Call(form, "ChooseStyle", VisualStyle.Classic);
+            Assert(Field<VisualStyle>(form, "_style") == VisualStyle.Classic && Field<AppSettings>(form, "_settings").Style == VisualStyle.Classic
+                && Field<AppTheme>(form, "_theme").IsDark, "Choosing a style from the menu should apply it, keep dark and remember it.");
+        }),
+        ("the Columns icon previews layouts and applies a choice", () =>
+        {
+            using var form = new MainForm();
+            Call(form, "OnLoad", EventArgs.Empty);
+            Call(form, "LayoutToolbar");
+            var button = Field<PillButton>(form, "_columnsButton");
+            Assert(button.Text.Length == 0 && button.AccessibleName == "Columns" && button.Width * 96 / form.DeviceDpi < 60, "Columns should be a small icon button named Columns.");
+            Call(form, "ChooseLayout", new LayoutChoice(3, false, "3 columns"));
+            Assert(Field<int>(form, "_layoutColumns") == 3 && !Field<bool>(form, "_sideBySide"), "Choosing 3 columns did not apply.");
+            Call(form, "ChooseLayout", ColumnsFlyout.Choices[^1]);
+            Assert(Field<bool>(form, "_sideBySide"), "Choosing one row did not apply.");
+        }),
         ("the ping log starts open and remembers when the user folds it", () =>
         {
             Assert(new AppSettings().PingLogOpen, "The ping log should be open by default.");

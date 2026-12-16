@@ -199,6 +199,7 @@ internal sealed class PillButton : Button, HoverAnimator.IHoverAnimated
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public float? CornerRadius { get; set; }
     internal Color? TabTint;
+    internal Action<Graphics>? Overlay;
 
     public PillButton()
     {
@@ -288,7 +289,7 @@ internal sealed class PillButton : Button, HoverAnimator.IHoverAnimated
                 : TextRenderer.MeasureText(e.Graphics, labelText, Font, Size.Empty, flags);
             int gap = string.IsNullOrEmpty(labelText) ? 0 : (int)Math.Round(7 * DeviceDpi / 96f);
             int total = iconSize.Width + gap + textSize.Width;
-            int x = Math.Max(2, (Width - total) / 2);
+            int x = Math.Max(2, (Width - Padding.Right - total) / 2);
             TextRenderer.DrawText(e.Graphics, iconGlyph, iconFont,
                 new Rectangle(x, 0, iconSize.Width, Height), textColor, flags);
             if (textSize.Width > 0)
@@ -310,6 +311,8 @@ internal sealed class PillButton : Button, HoverAnimator.IHoverAnimated
                 : DrawingTools.Mix(FillColor, TextColor, .55f), Math.Max(1.5f, DeviceDpi / 64f));
             e.Graphics.DrawPath(pen, ring);
         }
+        // Icon-only buttons draw their own picture on top (Columns layout, theme chevron).
+        Overlay?.Invoke(e.Graphics);
     }
 
     private void DrawGlassTab(Graphics graphics, Color tint)
@@ -563,6 +566,8 @@ internal sealed partial class MainForm : Form
     private readonly PillButton _columnsButton = new();
     private readonly PillButton _bulkButton = new();
     private readonly PillButton _menuButton = new();
+    private readonly PillButton _themeButton = new();
+    private readonly ToolTip _toolbarTips = new();
     private ContextMenuStrip? _dashboardMenu;
     private ContextMenuStrip? _columnMenu;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
@@ -605,11 +610,27 @@ internal sealed partial class MainForm : Form
         _addButton.Click += (_, _) => AddCard(true);
         _toolbar.Controls.Add(_addButton);
 
-        _columnsButton.Click += ShowColumnMenu;
+        // Hovering the Columns icon shows the layouts at once; a click or the keyboard opens the same choices as a menu.
+        _columnsButton.MouseEnter += (_, _) => ShowColumnFlyout();
+        _columnsButton.Click += (sender, e) => { if (_columnFlyout is not { IsDisposed: false }) ShowColumnMenu(sender, e); };
+        _columnsButton.Overlay = DrawColumnsIcon;
         _toolbar.Controls.Add(_columnsButton);
         _bulkButton.AccessibleDescription = "Starts configured hosts or pauses active monitors. Shortcut F5.";
         _bulkButton.Click += (_, _) => ToggleAllMonitors();
         _toolbar.Controls.Add(_bulkButton);
+        // One click flips light and dark; the chevron side opens style and theme choices.
+        int themePressX = -1;
+        _themeButton.MouseDown += (_, e) => themePressX = e.Button == MouseButtons.Left ? e.X : -1;
+        _themeButton.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowThemeMenu(); };
+        _themeButton.Click += (_, _) =>
+        {
+            bool chevron = themePressX >= _themeButton.Width - Dpi(16);
+            themePressX = -1;
+            if (chevron) ShowThemeMenu(); else ChooseTheme(!_theme.IsDark);
+        };
+        _themeButton.KeyDown += (_, e) => { if (e.KeyCode is Keys.Down or Keys.Apps) { ShowThemeMenu(); e.Handled = true; } };
+        _themeButton.Overlay = DrawThemeChevron;
+        _toolbar.Controls.Add(_themeButton);
         _menuButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _menuButton.Click += ShowMenu;
         _toolbar.Controls.Add(_menuButton);
@@ -621,6 +642,7 @@ internal sealed partial class MainForm : Form
         Resize += (_, _) =>
         {
             _menuButton.Left = _toolbar.ClientSize.Width - _menuButton.Width - Dpi(10);
+            _themeButton.Visible = _toolbar.ClientSize.Width >= Dpi(520);
             UpdatePingLogFit();
             LayoutCards();
         };
@@ -699,8 +721,12 @@ internal sealed partial class MainForm : Form
         int top = Dpi(7);
         int height = Dpi(28);
         _addButton.SetBounds(Dpi(12), top, Dpi(98), height);
-        _columnsButton.SetBounds(Dpi(118), top, Dpi(82), height);
-        _bulkButton.SetBounds(Dpi(206), top, Dpi(124), height);
+        _columnsButton.SetBounds(Dpi(118), top, Dpi(40), height);
+        _bulkButton.SetBounds(Dpi(164), top, Dpi(124), height);
+        _themeButton.SetBounds(Dpi(294), top, Dpi(48), height);
+        _themeButton.Padding = new Padding(0, 0, Dpi(14), 0);
+        // On a narrow window the theme button steps aside; the ••• menu has the same choices.
+        _themeButton.Visible = _toolbar.ClientSize.Width >= Dpi(520);
         _menuButton.SetBounds(_toolbar.ClientSize.Width - Dpi(40), top, Dpi(30), height);
         _toolbar.Invalidate();
     }
@@ -727,7 +753,7 @@ internal sealed partial class MainForm : Form
         int contentWidth = widths.Sum() + parts.Count * (dot + gap) + (parts.Count - 1) * spacing;
         int right = _menuButton.Left - Dpi(10);
         int left = right - contentWidth - 2 * padding;
-        if (left < _bulkButton.Right + Dpi(12)) return;
+        if (left < (_themeButton.Visible ? _themeButton.Right : _bulkButton.Right) + Dpi(12)) return;
 
         int top = _menuButton.Top, height = _menuButton.Height;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1083,8 +1109,40 @@ internal sealed partial class MainForm : Form
         menu.Show(_columnsButton, new Point(0, _columnsButton.Height + Dpi(4)));
     }
 
+    private ColumnsFlyout? _columnFlyout;
+    private LayoutChoice CurrentLayout => _sideBySide ? ColumnsFlyout.Choices[^1] : ColumnsFlyout.Choices.FirstOrDefault(c => !c.SideBySide && c.Columns == _layoutColumns, ColumnsFlyout.Choices[1]);
+
+    private void ShowColumnFlyout()
+    {
+        if (_columnFlyout is { IsDisposed: false }) return;
+        var flyout = _columnFlyout = new ColumnsFlyout(_theme, CurrentLayout, ChooseLayout,
+            () => !_columnsButton.IsDisposed && _columnsButton.RectangleToScreen(_columnsButton.ClientRectangle).Contains(Cursor.Position), DeviceDpi / 96f);
+        var anchor = _columnsButton.PointToScreen(new Point(0, _columnsButton.Height + Dpi(4)));
+        var area = Screen.FromControl(this).WorkingArea;
+        flyout.Location = new Point(Math.Clamp(anchor.X, area.Left, Math.Max(area.Left, area.Right - flyout.Width)), anchor.Y);
+        flyout.FormClosed += (_, _) => { if (ReferenceEquals(_columnFlyout, flyout)) _columnFlyout = null; flyout.Dispose(); };
+        flyout.Show(this);
+    }
+
+    private void ChooseLayout(LayoutChoice choice)
+    {
+        if (choice == CurrentLayout) return;
+        CrossFade.Run(this, () => { if (choice.SideBySide) UseSideBySide(); else SetLayoutColumns(choice.Columns); });
+        _columnsButton.Invalidate();
+    }
+
+    // The Columns button is a small picture of the current layout.
+    private void DrawColumnsIcon(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float s = DeviceDpi / 96f;
+        var area = new RectangleF((_columnsButton.Width - 18 * s) / 2, (_columnsButton.Height - 13 * s) / 2, 18 * s, 13 * s);
+        LayoutGlyph.Draw(g, area, CurrentLayout, _theme.Foreground, 1.6f * s);
+    }
+
     private void SetLayoutColumns(int columns)
     {
+        _columnsButton.Invalidate();
         if (_sideBySide) _board.AutoScrollPosition = Point.Empty;
         _sideBySide = false;
         _board.AutoScroll = true;
@@ -1095,6 +1153,7 @@ internal sealed partial class MainForm : Form
     private void UseSideBySide()
     {
         if (_sideBySide) return;
+        _columnsButton.Invalidate();
         _board.AutoScrollPosition = Point.Empty;
         _sideBySide = true;
         _board.AutoScrollMinSize = Size.Empty;
@@ -1104,6 +1163,7 @@ internal sealed partial class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Escape && _columnFlyout is { IsDisposed: false } flyout) { flyout.BeginClose(); return true; }
         switch (keyData)
         {
             case Keys.F5:
@@ -1145,6 +1205,9 @@ internal sealed partial class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Light theme", null, (_, _) => ChooseTheme(dark: false)) { Tag = "\uE706", Checked = !_theme.IsDark });
         menu.Items.Add(new ToolStripMenuItem("Dark theme", null, (_, _) => ChooseTheme(dark: true)) { Tag = "\uE708", Checked = _theme.IsDark });
+        var styles = new ToolStripMenuItem("Visual style") { Tag = "\uE790" };
+        foreach (var item in StyleMenuItems()) styles.DropDownItems.Add(item);
+        menu.Items.Add(styles);
         menu.Items.Add("Settings…", null, (_, _) => ShowAppSettings()).Tag = "\uE713";
         menu.Items.Add(new ToolStripSeparator());
         if (DistributionChannel.AllowsGitHubUpdates)
@@ -1354,11 +1417,18 @@ internal sealed partial class MainForm : Form
         _pingLog.ApplyTheme(theme);
         UpdateDashboardScrollBar();
         ConfigureButton(_addButton, "+", "Add Host", true);
-        ConfigureButton(_columnsButton, "", "Columns", false);
+        ConfigureButton(_columnsButton, "", "", false);
+        _columnsButton.AccessibleName = "Columns";
+        _columnsButton.AccessibleDescription = "Choose how many columns the monitors use. Hover to preview the layouts; Enter opens the list.";
+        _toolbarTips.SetToolTip(_columnsButton, "Columns");
         ConfigureButton(_bulkButton, "", "Start / pause all", false);
         _addButton.TabTint = _columnsButton.TabTint = _bulkButton.TabTint = null;
 
         ConfigureButton(_menuButton, "", "•••", false);
+        ConfigureButton(_themeButton, theme.IsDark ? "\uE708" : "\uE706", "", false);
+        _themeButton.AccessibleName = theme.IsDark ? "Switch to light theme" : "Switch to dark theme";
+        _themeButton.AccessibleDescription = "Click to switch theme. The arrow, right-click or Down arrow opens visual style choices.";
+        _toolbarTips.SetToolTip(_themeButton, (theme.IsDark ? "Switch to light theme" : "Switch to dark theme") + " \u00B7 arrow for styles");
         foreach (var host in _hosts.All)
         {
             host.Card.SetTheme(theme);

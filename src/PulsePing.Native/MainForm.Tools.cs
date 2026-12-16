@@ -382,6 +382,39 @@ internal sealed partial class MainForm
         PersistSettings(_settings with { DarkTheme = dark });
     }
 
+    // The toolbar theme button: Modern, Classic or Native, then light or dark, each one click.
+    private void ShowThemeMenu()
+    {
+        var menu = new ContextMenuStrip { Font = Typography.Interface(9.5f) };
+        foreach (var item in StyleMenuItems()) menu.Items.Add(item);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Light", null, (_, _) => ChooseTheme(dark: false)) { Tag = "\uE706", Checked = !_theme.IsDark });
+        menu.Items.Add(new ToolStripMenuItem("Dark", null, (_, _) => ChooseTheme(dark: true)) { Tag = "\uE708", Checked = _theme.IsDark });
+        MenuGlyphs.Style(menu, _theme);
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(_themeButton, new Point(0, _themeButton.Height + Dpi(4)));
+    }
+
+    private IEnumerable<ToolStripItem> StyleMenuItems() =>
+        new[] { (VisualStyle.Modern, "Modern", "\uE790"), (VisualStyle.Classic, "Classic", "\uE9D2"), (VisualStyle.Native, "Native", "\uE7F4") }
+            .Select(entry => new ToolStripMenuItem(entry.Item2, null, (_, _) => ChooseStyle(entry.Item1)) { Tag = entry.Item3, Checked = _style == entry.Item1 });
+
+    private void ChooseStyle(VisualStyle style)
+    {
+        if (style == _style) return;
+        ApplyVisualStyle(style, _theme.IsDark);
+        PersistSettings(_settings with { Style = style });
+    }
+
+    // A small chevron on the right of the theme button marks the part that opens the menu.
+    private void DrawThemeChevron(Graphics g)
+    {
+        if (CardActionButton.IconFontFamily is not string family) return;
+        using var font = new Font(family, 6.5f, FontStyle.Regular, GraphicsUnit.Point);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter;
+        TextRenderer.DrawText(g, "\uE70D", font, new Rectangle(_themeButton.Width - Dpi(17), 0, Dpi(12), _themeButton.Height), _theme.Muted, flags);
+    }
+
     // Switches between Modern, Classic and Native live, cross-fading from the old look.
     private void ApplyVisualStyle(VisualStyle style, bool dark)
     {
