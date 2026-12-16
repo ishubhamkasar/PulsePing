@@ -1,0 +1,16 @@
+Netping Pro 3.1 - Microsoft Store screenshots (1920x1080, Store order)
+
+01-modern-light.png            Watch up to six hosts live, with latency, jitter and loss at a glance.
+02-modern-dark.png             A dark theme that is easy on the eyes, day or night.
+03-live-details-hover.png      Hover any point on the graph to see the exact time and latency.
+04-pop-out-with-own-log.png    Pop any host into its own window; its ping log goes with it.
+05-outage-alert.png            Know the moment a host goes down or comes back.
+06-traceroute.png              Visual traceroute shows every hop and where delay is added.
+07-settings-visual-styles.png  Choose Modern, Classic or Native style, in light or dark.
+08-classic-style.png           Classic style, with a Columns picker that previews every layout.
+09-native-style-dark.png       Native style: response list and latency strip, like the command line but clearer.
+10-about.png                   Private by design: only the hosts you add, no tracking.
+
+Trailer
+netping-pro-trailer.mp4        59.5 s, 1920x1080, H.264, 30 fps, silent. Live cards and packet animation, streaming ping log, adding a host, an offline host, pop-out with its own log, the Columns picker previews, the theme menu, Modern -> Classic -> Native and dark, traceroute.
+trailer-thumbnail.png          1920x1080 still for the trailer.

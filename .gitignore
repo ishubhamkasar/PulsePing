@@ -23,3 +23,6 @@ TestResults/
 .env.*
 secrets.*
 *.publishsettings
+
+# Store trailer (large binary; kept locally next to the screenshots)
+store-screenshots-2026-12/*.mp4
