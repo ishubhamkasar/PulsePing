@@ -634,6 +634,8 @@ internal sealed partial class MainForm : Form
         _menuButton.AccessibleName = "More options";
         _menuButton.AccessibleDescription = "Tools, import and export, theme, settings and About.";
         _style = _settings.Style;
+        _pingLog.SetUserOpen(_settings.PingLogOpen);
+        _pingLog.UserToggled += open => { if (open != _settings.PingLogOpen) PersistSettings(_settings with { PingLogOpen = open }); };
         UpdatePingLogFit();
         ApplyTheme(Themes.For(_style, _settings.DarkTheme));
         AddCard(false);
@@ -672,7 +674,13 @@ internal sealed partial class MainForm : Form
     {
         int logicalHeight = ClientSize.Height * 96 / Math.Max(96, DeviceDpi);
         _pingLog.SetPresent(_style == VisualStyle.Modern && logicalHeight >= 340);
-        _pingLog.AutoFit(logicalHeight >= 520);
+        // Open by default, taking about a quarter of the window from the cards (3 to 6 lines).
+        _pingLog.SetVisibleLines(Math.Clamp((int)((logicalHeight * .28f - 46) / 17), 3, 6));
+        // It folds to its header only when keeping it open would make the monitors scroll.
+        int docked = _hosts.All.Count(host => host.Window is null);
+        int rows = _sideBySide || docked == 0 ? 1 : (docked + Math.Max(1, Math.Min(_layoutColumns, docked)) - 1) / Math.Max(1, Math.Min(_layoutColumns, docked));
+        float cardRoom = logicalHeight - _toolbar.Height * 96f / Math.Max(96, DeviceDpi) - _pingLog.ExpandedHeight;
+        _pingLog.AutoFit(logicalHeight >= 340 && cardRoom >= rows * MonitorCard.MinimumDashboardHeight + rows - 1);
         // A height change made inside a layout pass can be dropped; re-dock if the pieces no longer add up.
         if (!_fittingLog && _toolbar.Height + _dashboardViewport.Height + _pingLog.Height != ClientSize.Height)
         {
@@ -843,7 +851,8 @@ internal sealed partial class MainForm : Form
         popup.SuspendLayout();
         popup.Text = string.IsNullOrWhiteSpace(card.Address) ? "Netping Pro — Monitor" : $"Netping Pro — {card.Address}";
         popup.StartPosition = FormStartPosition.CenterScreen;
-        popup.ClientSize = new Size(520, 500);
+        bool modern = _style == VisualStyle.Modern;
+        popup.ClientSize = new Size(520, modern ? 620 : 500);
         popup.MinimumSize = new Size(380, 300);
         popup.BackColor = _theme.Background;
         popup.Font = Font;
@@ -861,15 +870,38 @@ internal sealed partial class MainForm : Form
         popup.ReturnToDashboard = () => ReattachCard(card);
         popup.RefreshTitleBar = () => ApplyTitleBarTheme(popup);
         popup.Controls.Add(card);
+        // The log follows its monitor: recent replies move into the window and leave the main log
+        // until the monitor docks back.
+        var log = new PingLogPanel { Dock = DockStyle.Bottom };
+        log.ApplyTheme(_theme);
+        log.Seed(_pingLog.LinesFrom(card));
+        popup.PingLog = log;
+        popup.Controls.Add(log);
+        FitPopupLog(popup);
+        popup.Resize += (_, _) => FitPopupLog(popup);
+        _pingLog.SetSourceHidden(card, true);
         popup.Show();
         popup.Activate();
         LayoutCards();
+    }
+
+    // Same rules as the main log, scaled to the smaller window: Modern only, folded to its
+    // header when the window is short.
+    private void FitPopupLog(DetachedMonitorWindow popup)
+    {
+        if (popup.PingLog is not { } log) return;
+        float logicalHeight = popup.ClientSize.Height * 96f / popup.DeviceDpi;
+        log.SetPresent(_style == VisualStyle.Modern && logicalHeight >= 300);
+        log.SetVisibleLines(Math.Clamp((int)((logicalHeight * .28f - 46) / 17), 3, 6));
+        log.AutoFit(logicalHeight >= 340);
     }
 
     private void ReattachCard(MonitorCard card)
     {
         var host = _hosts.Find(card);
         if (host?.Window is not { } popup) return;
+        _pingLog.SetSourceHidden(card, false);
+        popup.PingLog = null;
         popup.ReturnToDashboard = null;
         popup.RefreshTitleBar = null;
         host.Window = null;
@@ -904,6 +936,8 @@ internal sealed partial class MainForm : Form
         if (host.Window is { } popup)
         {
             host.Window = null;
+            _pingLog.SetSourceHidden(card, false);
+            popup.PingLog = null;
             popup.ReturnToDashboard = null;
             popup.RefreshTitleBar = null;
             popup.Controls.Remove(card);
@@ -1328,6 +1362,8 @@ internal sealed partial class MainForm : Form
             if (host.Window is { } popup)
             {
                 popup.BackColor = theme.Background;
+                popup.PingLog?.ApplyTheme(theme);
+                FitPopupLog(popup);
                 ApplyTitleBarTheme(popup);
                 popup.Invalidate(true);
             }
@@ -1485,7 +1521,7 @@ internal sealed class MonitorCard : Control
         ShowAlways = true
     };
     private readonly MonitorSession _session;
-    private readonly System.Windows.Forms.Timer _responseAnimationTimer = new() { Interval = 16 };
+    private readonly System.Windows.Forms.Timer _responseAnimationTimer = new() { Interval = Motion.FrameMilliseconds };
     private readonly System.Diagnostics.Stopwatch _animationClock = System.Diagnostics.Stopwatch.StartNew();
     private double _lastEventAnimationSeconds = double.NegativeInfinity;
     private IReadOnlyList<PingEvent> _events => _session.Statistics.Events;
@@ -1674,7 +1710,10 @@ internal sealed class MonitorCard : Control
                 _responseAnimationTimer.Stop();
                 return;
             }
-            Invalidate();
+            // Modern cards repaint only the moving parts (packet row and graph); a whole-card
+            // repaint per frame was what made the motion stutter on large, high-DPI cards.
+            if (Modern && !fading && !_animBounds.IsEmpty) Invalidate(ToDevice(_animBounds));
+            else Invalidate();
         };
         SetTheme(theme);
     }
@@ -2011,6 +2050,11 @@ internal sealed class MonitorCard : Control
             UpdateStatusFade();
             _responseAnimationTimer.Start();
         }
+        if (_status != _sinceStatus)
+        {
+            _sinceStatus = _status;
+            _statusSince = _status is "Online" or "Offline" ? DateTime.Now : null;
+        }
         if (!acceptedResponse && (_paused || _target.Length == 0))
             History.Reset(_target);
         UpdateChildSurfaces();
@@ -2146,6 +2190,7 @@ internal sealed class MonitorCard : Control
 
     private void DrawModernMonitor(Graphics g, int dividerY)
     {
+        EnsureResolved();
         var card = ModernCard;
         var typographic = StringFormat.GenericTypographic;
         bool narrow = card.Width < 210;
@@ -2154,6 +2199,8 @@ internal sealed class MonitorCard : Control
         float x = card.Left + (narrow ? 10 : 14), right = card.Right - (narrow ? 10 : 14);
         float headerY = card.Top + (stackHeader ? 38 : 12);
         int iconsLeft = (int)Math.Round(_settingsButton.Left * 96d / DeviceDpi);
+        _chartFrame = RectangleF.Empty;
+        _animBounds = RectangleF.Empty;
 
         // Header: monospace address on the left, status pill to the left of the card actions.
         using var pillFont = PaintInterface(7.5f, FontStyle.Bold);
@@ -2178,9 +2225,20 @@ internal sealed class MonitorCard : Control
         if (stackHeader) hostWidth = Math.Max(1, iconsLeft - 6 - x);
         g.DrawString(_target, hostFont, ink, new RectangleF(x, hostY, hostWidth, 22), noWrap);
 
-        // Stats row sits just above the input divider: big latency on the left, loss on the right.
-        float statsBottom = dividerY - 8;
+        // Subline: resolved address and how long the host has held its current status.
         float contentTop = headerY + 28;
+        string subline = ModernSubline();
+        if (!narrow && subline.Length > 0 && dividerY - contentTop >= 150)
+        {
+            using var subFont = PaintInterface(7.5f);
+            float subX = stackHeader ? pillRight + 8 : x;
+            float subY = stackHeader ? pillY + 3 : headerY + 23;
+            g.DrawString(subline, subFont, muted, new RectangleF(subX, subY, Math.Max(1, right - subX), 14), noWrap);
+            if (!stackHeader) contentTop += 12;
+        }
+
+        // Stats row sits just above the input divider: big latency and quality on the left, loss on the right.
+        float statsBottom = dividerY - 8;
         bool showStats = statsBottom - contentTop >= 34;
         float statsTop = showStats ? statsBottom - 30 : statsBottom;
         PingEvent? latest = _events.Count > 0 ? _events[^1] : null;
@@ -2200,14 +2258,39 @@ internal sealed class MonitorCard : Control
             string lossUnit = narrow ? "%" : "% loss";
             SizeF lossUnitSize = g.MeasureString(lossUnit, unitFont, PointF.Empty, typographic);
             SizeF lossSize = g.MeasureString(loss, lossFont, PointF.Empty, typographic);
+            float lossLeft = right - lossUnitSize.Width - 3 - lossSize.Width;
             g.DrawString(lossUnit, unitFont, muted, right - lossUnitSize.Width, statsBottom - lossUnitSize.Height - 3, typographic);
             using var lossBrush = new SolidBrush(_session.Statistics.LossPercent > 0 ? _theme.Offline : _theme.Foreground);
-            g.DrawString(loss, lossFont, lossBrush, right - lossUnitSize.Width - 3 - lossSize.Width, statsBottom - lossSize.Height - 1, typographic);
+            g.DrawString(loss, lossFont, lossBrush, lossLeft, statsBottom - lossSize.Height - 1, typographic);
+
+            // A quiet quality grade next to the latency: tinted text on a faint chip.
+            if (!narrow && !_paused && QualityGrade() is { } grade)
+            {
+                using var gradeFont = PaintInterface(7.5f, FontStyle.Bold);
+                var (gradeText, gradeTone) = grade;
+                SizeF gradeSize = g.MeasureString(gradeText, gradeFont, PointF.Empty, typographic);
+                float chipX = x + bigSize.Width + 3 + unitSize.Width + 10, chipH = 18, chipW = gradeSize.Width + 16;
+                if (chipX + chipW < lossLeft - 10)
+                {
+                    float chipY = statsBottom - chipH - 2;
+                    using (var chip = DrawingTools.Rounded(new RectangleF(chipX, chipY, chipW, chipH), chipH / 2))
+                    using (var chipFill = new SolidBrush(Color.FromArgb(DarkTheme ? 40 : 24, gradeTone)))
+                        g.FillPath(chipFill, chip);
+                    using var gradeBrush = new SolidBrush(DarkTheme ? DrawingTools.Mix(gradeTone, Color.White, .15f) : DrawingTools.Mix(gradeTone, Color.Black, .1f));
+                    g.DrawString(gradeText, gradeFont, gradeBrush, chipX + 8, chipY + (chipH - gradeSize.Height) / 2 - .5f, typographic);
+                }
+            }
         }
+
+        // Metrics strip above the stats when the card is tall enough: min / avg / max / jitter / received.
+        const float metricsHeight = 42;
+        bool showMetrics = showStats && card.Width >= 230 && statsTop - contentTop >= 28 + 80 + metricsHeight && _history.Count > 0;
+        float metricsTop = showMetrics ? statsTop - metricsHeight : statsTop;
+        if (showMetrics) DrawModernMetrics(g, x, right, metricsTop + 2);
 
         // Path row: You ···· ● host, with a packet travelling out and back on each reply.
         float pathY = contentTop + 12;
-        bool showPath = statsTop - contentTop >= 28;
+        bool showPath = metricsTop - contentTop >= 28;
         if (showPath)
         {
             using var smallFont = PaintInterface(7.5f, FontStyle.Bold);
@@ -2237,53 +2320,197 @@ internal sealed class MonitorCard : Control
                 g.FillEllipse(hostDot, hostX - 4.5f, pathY - 4.5f, 9, 9);
             if (!Motion.Disabled && latest is not null && trackRight - trackLeft > 12)
                 DrawModernPacket(g, trackLeft, trackRight, hostX, pathY, latest.Success);
+            _animBounds = new RectangleF(x - 4, pathY - 14, right - x + 8, 28);
         }
 
-        // Sparkline fills whatever height remains between the path row and the stats.
-        // Sparkline: capped near the website's proportions and centred in the free space.
-        float sparkTop = showPath ? pathY + 14 : contentTop;
-        float sparkBottom = statsTop - 6;
+        // The sparkline takes the remaining height (capped so huge cards stay calm), centred.
+        float sparkTop = showPath ? pathY + 16 : contentTop;
+        float sparkBottom = metricsTop - 8;
         float room = sparkBottom - sparkTop;
         if (room >= 26)
         {
-            float sparkHeight = Math.Min(room, Math.Max(70, Math.Min(150, room * .6f)));
+            float sparkHeight = room;
             float sparkY = sparkTop + (room - sparkHeight) / 2;
-            DrawChart(g, new RectangleF(x - 2, sparkY, right - x + 4, sparkHeight), modern: true);
+            var frame = new RectangleF(x - 2, sparkY, right - x + 4, sparkHeight);
+            DrawChart(g, frame, modern: true);
+            _chartFrame = frame;
+            var chartBand = RectangleF.Inflate(frame, 6, 34);
+            _animBounds = _animBounds.IsEmpty ? chartBand : RectangleF.Union(_animBounds, chartBand);
         }
+    }
+
+    private void DrawModernMetrics(Graphics g, float x, float right, float top)
+    {
+        var values = _history.Where(value => value.HasValue).Select(value => value!.Value).ToArray();
+        string Ms(double? value) => value is double v ? $"{v:0}" : "—";
+        long received = _session.Statistics.Attempts - _session.Statistics.Failures;
+        var columns = new List<(string Label, string Value, string Unit)>
+        {
+            ("MIN", Ms(values.Length > 0 ? values.Min() : null), "ms"),
+            ("AVG", Ms(values.Length > 0 ? values.Average() : null), "ms"),
+            ("MAX", Ms(values.Length > 0 ? values.Max() : null), "ms"),
+            ("JITTER", Ms(values.Length > 1 ? Jitter(values) : null), "ms"),
+            ("RECEIVED", $"{received}/{_session.Statistics.Attempts}", "")
+        };
+        float width = right - x;
+        int count = width >= 380 ? 5 : width >= 290 ? 4 : 3;
+        using var rule = new Pen(DrawingTools.Mix(_shownBody, _theme.Border, .7f));
+        g.DrawLine(rule, x, top, right, top);
+        using var labelFont = PaintInterface(6.5f, FontStyle.Bold);
+        using var valueFont = new Font(Typography.MonoFamily, 9f * 96f / 72f, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var unitFont = PaintInterface(7f);
+        using var labelBrush = new SolidBrush(_theme.Muted);
+        using var valueBrush = new SolidBrush(_theme.Foreground);
+        var typographic = StringFormat.GenericTypographic;
+        float column = width / count;
+        for (int i = 0; i < count; i++)
+        {
+            var (label, value, unit) = columns[i];
+            float cx = x + i * column;
+            g.DrawString(label, labelFont, labelBrush, cx, top + 8, typographic);
+            g.DrawString(value, valueFont, valueBrush, cx, top + 20, typographic);
+            if (unit.Length > 0 && value != "—")
+            {
+                float vw = g.MeasureString(value, valueFont, PointF.Empty, typographic).Width;
+                g.DrawString(unit, unitFont, labelBrush, cx + vw + 2, top + 23, typographic);
+            }
+        }
+    }
+
+    private static double Jitter(IReadOnlyList<long> values)
+    {
+        if (values.Count < 2) return 0;
+        double sum = 0;
+        for (int i = 1; i < values.Count; i++) sum += Math.Abs(values[i] - values[i - 1]);
+        return sum / (values.Count - 1);
+    }
+
+    // Excellent / Good / Fair / Poor from recent average, jitter and loss; null before any reply.
+    private (string Text, Color Tone)? QualityGrade()
+    {
+        if (_history.Count == 0) return null;
+        var values = _history.Where(value => value.HasValue).Select(value => value!.Value).ToArray();
+        if (values.Length == 0) return null;
+        double loss = (_history.Count - values.Length) * 100.0 / _history.Count;
+        double average = values.Average(), jitter = Jitter(values);
+        Color amber = DarkTheme ? Color.FromArgb(251, 191, 36) : Color.FromArgb(217, 119, 6);
+        if (loss >= 5 || average >= 150) return ("Poor", _theme.Offline);
+        if (loss > 0 || average >= 80 || jitter >= 30) return ("Fair", amber);
+        if (average >= 30 || jitter >= 10) return ("Good", SparkBlue);
+        return ("Excellent", _theme.Online);
+    }
+
+    private string ModernSubline()
+    {
+        var parts = new List<string>(2);
+        if (_resolvedAddress.Length > 0 && !string.Equals(_resolvedAddress, _target, StringComparison.OrdinalIgnoreCase))
+            parts.Add(_resolvedAddress);
+        if (_statusSince is DateTime since && !_paused && _status is "Online" or "Offline")
+            parts.Add($"{(_status == "Online" ? "Up" : "Down")} for {FormatSpan(DateTime.Now - since)} · since {since:HH:mm}");
+        return string.Join("  ·  ", parts);
+    }
+
+    private static string FormatSpan(TimeSpan span) => span.TotalSeconds < 60 ? $"{Math.Max(0, (int)span.TotalSeconds)}s"
+        : span.TotalMinutes < 60 ? $"{(int)span.TotalMinutes}m {span.Seconds:00}s"
+        : span.TotalHours < 24 ? $"{(int)span.TotalHours}h {span.Minutes:00}m"
+        : $"{(int)span.TotalDays}d {span.Hours}h";
+
+    // Host names show the address they resolve to. Looked up once per target, only when a
+    // UI synchronization context can bring the answer back to this thread.
+    private string _resolvedFor = "", _resolvedAddress = "";
+    private async void EnsureResolved()
+    {
+        string target = _target;
+        if (target == _resolvedFor) return;
+        _resolvedFor = target;
+        _resolvedAddress = "";
+        if (target.Length == 0 || System.Net.IPAddress.TryParse(target, out _) || SynchronizationContext.Current is null) return;
+        try
+        {
+            var addresses = await System.Net.Dns.GetHostAddressesAsync(target);
+            if (IsDisposed || _target != target) return;
+            var pick = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ?? addresses.FirstOrDefault();
+            _resolvedAddress = pick?.ToString() ?? "";
+            Invalidate();
+        }
+        // A failed lookup only means no subline address; the ping reports reachability itself.
+        catch (Exception error) when (error is System.Net.Sockets.SocketException or ArgumentException or InvalidOperationException) { }
+    }
+
+    // Chart hover (Modern): nearest sample's time and latency.
+    private RectangleF _chartFrame, _animBounds;
+    private float? _chartHoverX;
+    private DateTime? _statusSince;
+    private string _sinceStatus = "";
+
+    private Rectangle ToDevice(RectangleF logical)
+    {
+        float scale = DeviceDpi / 96f;
+        var device = Rectangle.Ceiling(new RectangleF(logical.X * scale, logical.Y * scale, logical.Width * scale, logical.Height * scale));
+        device.Inflate(2, 2);
+        return device;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!Modern || _chartFrame.IsEmpty) return;
+        float lx = e.X * 96f / DeviceDpi, ly = e.Y * 96f / DeviceDpi;
+        float? hover = _chartFrame.Contains(lx, ly) ? lx : null;
+        if (hover == _chartHoverX) return;
+        _chartHoverX = hover;
+        Invalidate(ToDevice(RectangleF.Inflate(_chartFrame, 6, 34)));
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_chartHoverX is null) return;
+        _chartHoverX = null;
+        if (!_chartFrame.IsEmpty) Invalidate(ToDevice(RectangleF.Inflate(_chartFrame, 6, 34)));
     }
 
     private void DrawModernPacket(Graphics g, float trackLeft, float trackRight, float hostX, float y, bool success)
     {
         double age = _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds;
-        const double leg = .38;
+        const double leg = .42, trailStep = .022;
         if (age < 0 || age >= 2 * leg) return;
-        float px; Color color; float alpha = 1, scale = 1;
-        if (age < leg)
+        // Position of the packet at a given age; null before it leaves or once a lost packet stops.
+        float? At(double a)
         {
-            // Request: accelerate out toward the host.
-            float t = (float)(age / leg);
-            px = trackLeft + (trackRight - trackLeft) * t * t;
-            color = SparkBlue;
+            if (a < 0) return null;
+            if (a < leg) return trackLeft + (trackRight - trackLeft) * Motion.SmoothStep((float)(a / leg));
+            if (!success) return null;
+            return trackRight - (trackRight - trackLeft) * Motion.SmoothStep((float)Math.Min(1, (a - leg) / leg));
         }
-        else if (success)
-        {
-            // Reply: decelerate home and fade.
-            float t = Motion.EaseOutCubic((float)((age - leg) / leg));
-            px = trackRight - (trackRight - trackLeft) * t;
-            color = _theme.Online;
-            alpha = 1 - t * t;
-        }
-        else
+        bool outbound = age < leg;
+        Color color = outbound ? SparkBlue : success ? _theme.Online : _theme.Offline;
+        // Fade only during the last third of the return leg, so the packet stays readable.
+        float alpha = outbound ? 1 : 1 - Motion.SmoothStep(Math.Clamp((float)((age - leg) / leg - .66f) / .34f, 0, 1));
+        if (!outbound && !success)
         {
             // Lost: the packet swells and fades at the host.
             float t = Motion.EaseOutCubic((float)((age - leg) / leg));
-            px = hostX;
-            color = _theme.Offline;
-            alpha = 1 - t;
-            scale = 1 + 1.4f * t;
+            float swell = 3.3f * (1 + 1.4f * t);
+            using var lostHalo = new SolidBrush(Color.FromArgb((int)(70 * (1 - t)), color));
+            g.FillEllipse(lostHalo, hostX - swell * 2, y - swell * 2, swell * 4, swell * 4);
+            using var lostDot = new SolidBrush(Color.FromArgb((int)(255 * (1 - t)), color));
+            g.FillEllipse(lostDot, hostX - swell, y - swell, swell * 2, swell * 2);
+            return;
         }
-        float glow = 7f * scale, core = 3.3f * scale;
-        using var halo = new SolidBrush(Color.FromArgb((int)(70 * alpha), color));
+        // A short soft trail behind the packet, sampled at earlier moments of the same motion.
+        for (int k = 4; k >= 1; k--)
+        {
+            if (At(age - k * trailStep) is not float tx) continue;
+            if ((age - k * trailStep < leg) != outbound) continue;
+            float fade = (1 - k / 5f) * .45f * alpha;
+            float r = 3.3f * (1 - k * .12f);
+            using var ghost = new SolidBrush(Color.FromArgb((int)(255 * fade), color));
+            g.FillEllipse(ghost, tx - r, y - r, r * 2, r * 2);
+        }
+        if (At(age) is not float px) return;
+        float glow = 7.5f, core = 3.4f;
+        using var halo = new SolidBrush(Color.FromArgb((int)(64 * alpha), color));
         g.FillEllipse(halo, px - glow, y - glow, glow * 2, glow * 2);
         using var dot = new SolidBrush(Color.FromArgb((int)(255 * alpha), color));
         g.FillEllipse(dot, px - core, y - core, core * 2, core * 2);
@@ -2738,7 +2965,7 @@ internal sealed class MonitorCard : Control
         g.FillRectangle(sheen, visible);
     }
 
-    private static readonly Color SparkTeal = Color.FromArgb(16, 185, 129), SparkBlue = Color.FromArgb(59, 130, 246), SparkViolet = Color.FromArgb(124, 92, 255);
+    private static readonly Color SparkTeal = Color.FromArgb(20, 184, 166), SparkBlue = Color.FromArgb(59, 130, 246), SparkViolet = Color.FromArgb(139, 92, 246);
 
     private void DrawChart(Graphics g, RectangleF frame, bool modern = false)
     {
@@ -2758,6 +2985,14 @@ internal sealed class MonitorCard : Control
         // 12% headroom keeps the peak off the top gridline so spikes stay readable.
         // A 10 ms floor keeps sub-10 ms jitter from filling the whole graph and looking alarming.
         float scale = Math.Max(10, previousMax + (currentMax - previousMax) * scaleProgress) * 1.12f;
+        if (modern)
+        {
+            // Modern: a calm, rounded scale (10, 20, 25, 50 ms...) with room above the peak and
+            // the average near the middle, so a 10 to 11 ms wobble reads as the small change it is.
+            float previousScale = ModernScale(samples.SkipLast(1).TakeLast(capacity));
+            float currentScale = ModernScale(samples.TakeLast(capacity));
+            scale = previousScale + (currentScale - previousScale) * scaleProgress;
+        }
 
         bool roomy = frame.Height > 30 && !modern;
         float left = frame.Left + 2, right = frame.Right - 2, top = frame.Top + (roomy ? 16 : modern ? 6 : 3), bottom = frame.Bottom - (roomy ? 4 : modern ? 3 : 2);
@@ -2799,7 +3034,7 @@ internal sealed class MonitorCard : Control
         {
             // Modern: packet-loss periods are pale bands with a gap in the line, as on the website.
             // Consecutive losses merge into one band so overlapping slices never darken.
-            using var band = new SolidBrush(Color.FromArgb(DarkTheme ? 46 : 34, _theme.Offline));
+            using var band = new SolidBrush(Color.FromArgb(DarkTheme ? 38 : 26, _theme.Offline));
             for (int index = 0; index < samples.Length; index++)
             {
                 if (samples[index] is not null) continue;
@@ -2811,6 +3046,37 @@ internal sealed class MonitorCard : Control
                     using (var path = DrawingTools.Rounded(new RectangleF(bandLeft, frame.Top, bandRight - bandLeft, frame.Height), 4))
                         g.FillPath(band, path);
                 index = end;
+            }
+        }
+        // Guide labels sit at the left and are drawn last, above the history fade and away from the live head.
+        var guideLabels = new List<(string Text, float Y)>();
+        if (modern && frame.Height >= 56 && frame.Width >= 180)
+        {
+            // Faint scale line with its value, and dashed average / dotted peak guides.
+            var replies = samples.TakeLast(capacity).Where(value => value.HasValue).Select(value => value!.Value).ToArray();
+            using var guideFont = PaintInterface(6.5f, FontStyle.Bold);
+            using var guideBrush = new SolidBrush(Color.FromArgb(DarkTheme ? 150 : 140, _theme.Muted));
+            using var scalePen = new Pen(Color.FromArgb(DarkTheme ? 34 : 26, _theme.Foreground), 1f);
+            var typographic = StringFormat.GenericTypographic;
+            g.DrawLine(scalePen, left, top, right, top);
+            g.DrawLine(scalePen, left, bottom, right, bottom);
+            float labelHeight = g.MeasureString("0", guideFont, PointF.Empty, typographic).Height;
+            guideLabels.Add(($"{ModernScale(samples.TakeLast(capacity)):0} ms", top + 2));
+            if (replies.Length > 0)
+            {
+                float Y(double value) => bottom - Math.Clamp((float)(value / scale), 0, 1) * (bottom - top);
+                double average = replies.Average();
+                long peak = replies.Max();
+                float avgY = Y(average), peakY = Y(peak);
+                using var avgPen = new Pen(Color.FromArgb(DarkTheme ? 90 : 70, SparkBlue), 1f) { DashPattern = [4f, 3f] };
+                using var peakPen = new Pen(Color.FromArgb(DarkTheme ? 70 : 55, _theme.Muted), 1f) { DashPattern = [1f, 3f] };
+                void Guide(Pen pen, float y, string text)
+                {
+                    g.DrawLine(pen, left, y, right, y);
+                    guideLabels.Add((text, Math.Clamp(y - labelHeight - 1, top + labelHeight + 3, bottom - labelHeight)));
+                }
+                Guide(avgPen, avgY, $"avg {average:0} ms");
+                if (avgY - peakY > labelHeight + 3) Guide(peakPen, peakY, $"max {peak} ms");
             }
         }
         var saved = g.Save();
@@ -2825,7 +3091,7 @@ internal sealed class MonitorCard : Control
         if (modern) { stroke.Brush = sparkBrush; line = SparkViolet; }
         using var dot = new SolidBrush(line);
         using var fill = new LinearGradientBrush(new PointF(0, top - 1), new PointF(0, bottom + 1),
-            Color.FromArgb(modern ? (DarkTheme ? 40 : 26) : DarkTheme ? 64 : 54, modern ? SparkBlue : line), Color.FromArgb(0, modern ? SparkBlue : line));
+            Color.FromArgb(modern ? (DarkTheme ? 22 : 14) : DarkTheme ? 64 : 54, modern ? SparkBlue : line), Color.FromArgb(0, modern ? SparkBlue : line));
 
         var segment = new List<PointF>(capacity + 1);
         PointF? last = null;
@@ -2837,12 +3103,28 @@ internal sealed class MonitorCard : Control
             else
             {
                 using var curve = new GraphicsPath();
-                AddMonotoneCurve(curve, segment);
+                // Modern follows the website: crisp straight segments between samples, so nothing
+                // is invented between readings. Classic keeps its smooth monotone curve.
+                if (modern) curve.AddLines(segment.ToArray());
+                else AddMonotoneCurve(curve, segment);
                 using var area = (GraphicsPath)curve.Clone();
                 area.AddLine(segment[^1].X, segment[^1].Y, segment[^1].X, bottom);
                 area.AddLine(segment[^1].X, bottom, segment[0].X, bottom);
                 area.CloseFigure();
                 g.FillPath(fill, area);
+                if (modern)
+                {
+                    // A faint glow: two wider, low-alpha passes of the same gradient under the line.
+                    foreach (var (width, alpha) in new[] { (9f, DarkTheme ? 26 : 16), (5f, DarkTheme ? 46 : 30) })
+                    {
+                        using var glowBrush = new LinearGradientBrush(new RectangleF(left - 1, top, right - left + 2, Math.Max(1, bottom - top)), SparkTeal, SparkViolet, LinearGradientMode.Horizontal)
+                        {
+                            InterpolationColors = new ColorBlend { Positions = [0, .5f, 1], Colors = [Color.FromArgb(alpha, SparkTeal), Color.FromArgb(alpha, SparkBlue), Color.FromArgb(alpha, SparkViolet)] }
+                        };
+                        using var glowPen = new Pen(glowBrush, width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                        g.DrawPath(glowPen, curve);
+                    }
+                }
                 g.DrawPath(stroke, curve);
             }
             segment.Clear();
@@ -2871,6 +3153,18 @@ internal sealed class MonitorCard : Control
         using (var fade = new LinearGradientBrush(new RectangleF(left - 1, top - 4, fadeWidth + 1, bottom - top + 8),
             panelColor, Color.FromArgb(0, panelColor), LinearGradientMode.Horizontal))
             g.FillRectangle(fade, left - 1, top - 4, fadeWidth, bottom - top + 8);
+        if (guideLabels.Count > 0)
+        {
+            using var guideFont = PaintInterface(6.5f, FontStyle.Bold);
+            using var guideBrush = new SolidBrush(Color.FromArgb(DarkTheme ? 160 : 150, _theme.Muted));
+            using var plate = new SolidBrush(Color.FromArgb(210, panelColor));
+            foreach (var (text, y) in guideLabels)
+            {
+                SizeF size = g.MeasureString(text, guideFont, PointF.Empty, StringFormat.GenericTypographic);
+                g.FillRectangle(plate, left + 1, y, size.Width + 4, size.Height);
+                g.DrawString(text, guideFont, guideBrush, left + 3, y, StringFormat.GenericTypographic);
+            }
+        }
 
         if (last is PointF head)
         {
@@ -2885,6 +3179,57 @@ internal sealed class MonitorCard : Control
             g.FillEllipse(dot, head.X - core, head.Y - core, core * 2, core * 2);
         }
         g.Restore(saved);
+        if (modern && _chartHoverX is float hoverX && samples.Length > 0)
+            DrawChartHover(g, samples, hoverX, SampleX, scale, left, right, top, bottom, line);
+    }
+
+    // Modern scale: the next round value above the peak (with headroom) and 1.6x the average.
+    private static float ModernScale(IEnumerable<long?> samples)
+    {
+        var replies = samples.Where(value => value.HasValue).Select(value => value!.Value).ToArray();
+        if (replies.Length == 0) return 20;
+        double wanted = Math.Max(10, Math.Max(replies.Max() * 1.3, replies.Average() * 1.6));
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(wanted)));
+        foreach (double step in new[] { 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 })
+            if (step * magnitude >= wanted - 1e-6) return (float)(step * magnitude);
+        return (float)(10 * magnitude);
+    }
+
+    private void DrawChartHover(Graphics g, long?[] samples, float hoverX, Func<int, float> sampleX, float scale,
+        float left, float right, float top, float bottom, Color line)
+    {
+        int nearest = 0;
+        float best = float.MaxValue;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            float distance = Math.Abs(sampleX(i) - hoverX);
+            if (distance < best) { best = distance; nearest = i; }
+        }
+        float sx = sampleX(nearest);
+        if (sx < left - 1 || sx > right + 1) return;
+        int fromEnd = samples.Length - 1 - nearest;
+        PingEvent? sample = fromEnd < _events.Count ? _events[_events.Count - 1 - fromEnd] : null;
+        long? latency = samples[nearest];
+        float sy = latency is long value ? bottom - Math.Clamp(value / scale, 0, 1) * (bottom - top) : (top + bottom) / 2;
+        using var cross = new Pen(Color.FromArgb(DarkTheme ? 90 : 70, _theme.Foreground), 1f) { DashPattern = [2f, 2f] };
+        g.DrawLine(cross, sx, top, sx, bottom);
+        Color tone = latency is null ? _theme.Offline : line;
+        using (var ring = new SolidBrush(_shownBody)) g.FillEllipse(ring, sx - 4.6f, sy - 4.6f, 9.2f, 9.2f);
+        using (var point = new SolidBrush(tone)) g.FillEllipse(point, sx - 3.2f, sy - 3.2f, 6.4f, 6.4f);
+
+        string text = (sample is null ? "" : sample.Time.ToString("HH:mm:ss") + "  ") + (latency is long ms ? $"{ms} ms" : "timeout");
+        using var font = new Font(Typography.MonoFamily, 7.8f * 96f / 72f, FontStyle.Bold, GraphicsUnit.Pixel);
+        var typographic = StringFormat.GenericTypographic;
+        SizeF size = g.MeasureString(text, font, PointF.Empty, typographic);
+        float bw = size.Width + 14, bh = size.Height + 8;
+        float bx = Math.Clamp(sx - bw / 2, left, Math.Max(left, right - bw));
+        float by = sy - bh - 9;
+        if (by < top - 28) by = sy + 9;
+        var bubble = new RectangleF(bx, by, bw, bh);
+        using var path = DrawingTools.Rounded(bubble, 6);
+        using (var fill = new SolidBrush(DarkTheme ? Color.FromArgb(240, 30, 27, 58) : Color.FromArgb(245, 22, 19, 47))) g.FillPath(fill, path);
+        using var ink = new SolidBrush(latency is null ? Color.FromArgb(251, 113, 133) : Color.White);
+        g.DrawString(text, font, ink, bx + 7, by + 4, typographic);
     }
 
     // Monotone cubic (Fritsch–Carlson) interpolation: a smooth curve through every sample

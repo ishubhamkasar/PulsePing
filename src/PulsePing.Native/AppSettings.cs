@@ -8,7 +8,7 @@ namespace PulsePingNative;
 // App-wide preferences: the defaults new monitors start with, and the chosen theme.
 // Stored beside the monitor library in %LOCALAPPDATA%\Netping Pro\settings.json.
 internal sealed record AppSettings(int DefaultIntervalSeconds = 1, int DefaultTimeoutMs = 900, bool DarkTheme = false,
-    VisualStyle Style = VisualStyle.Modern)
+    VisualStyle Style = VisualStyle.Modern, bool PingLogOpen = true)
 {
     public const int MaxFileBytes = 16 * 1024;
     public static AppSettings Defaults { get; } = new();

@@ -10,9 +10,13 @@ namespace PulsePingNative;
 // ping-style reply lines. Collapsible from its header (click, Enter or Space).
 internal sealed class PingLogPanel : Control
 {
-    private const int MaxLines = 60, VisibleLines = 5;
+    private const int MaxLines = 240;
+    private int _visibleLines = 5;
     private const float LineHeight = 17, HeaderHeight = 30, Inset = 8, BottomPad = 8;
-    private readonly List<(DateTime Time, string Host, bool Success, long Latency)> _lines = [];
+    internal readonly record struct LogLine(DateTime Time, string Host, bool Success, long Latency, object? Source);
+    private readonly List<LogLine> _lines = [];
+    // Lines of popped-out monitors stay here but are hidden; they reappear when the monitor docks back.
+    private readonly HashSet<object> _hidden = new(ReferenceEqualityComparer.Instance);
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = Motion.FrameMilliseconds };
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private double _lastLine = double.NegativeInfinity, _lastTick;
@@ -35,6 +39,26 @@ internal sealed class PingLogPanel : Control
 
     internal bool Expanded => _openTarget > .5f;
 
+    // Raised when the user opens or folds the log, so the choice can be remembered.
+    internal event Action<bool>? UserToggled;
+
+    // How many reply lines the open log shows; the window picks this from its height.
+    internal void SetVisibleLines(int lines)
+    {
+        lines = Math.Clamp(lines, 2, 8);
+        if (lines == _visibleLines) return;
+        _visibleLines = lines;
+        UpdateHeight();
+        Invalidate();
+    }
+
+    // Restores the remembered choice (open unless the user folded it).
+    internal void SetUserOpen(bool open)
+    {
+        _userOpen = open;
+        _roomy = null;
+    }
+
     internal void ApplyTheme(AppTheme theme)
     {
         _theme = theme;
@@ -42,10 +66,11 @@ internal sealed class PingLogPanel : Control
         Invalidate();
     }
 
-    internal void Add(string host, PingEvent sample)
+    internal void Add(string host, PingEvent sample, object? source = null)
     {
-        _lines.Add((sample.Time, host, sample.Success, sample.Latency));
+        _lines.Add(new LogLine(sample.Time, host, sample.Success, sample.Latency, source));
         if (_lines.Count > MaxLines) _lines.RemoveAt(0);
+        if (source is not null && _hidden.Contains(source)) return;
         _lastLine = _clock.Elapsed.TotalSeconds;
         AccessibleDescription = sample.Success
             ? $"Reply from {host}: time {sample.Latency} ms"
@@ -56,11 +81,30 @@ internal sealed class PingLogPanel : Control
 
     internal void Clear() { _lines.Clear(); Invalidate(); }
 
+    internal LogLine[] LinesFrom(object source) => _lines.Where(line => ReferenceEquals(line.Source, source)).ToArray();
+
+    // Carries recent history into a new log (a popped-out monitor) without replaying the slide-in.
+    internal void Seed(IEnumerable<LogLine> lines)
+    {
+        _lines.AddRange(lines);
+        if (_lines.Count > MaxLines) _lines.RemoveRange(0, _lines.Count - MaxLines);
+        Invalidate();
+    }
+
+    internal void SetSourceHidden(object source, bool hidden)
+    {
+        if (hidden ? _hidden.Add(source) : _hidden.Remove(source)) Invalidate();
+    }
+
+    internal int ShownLineCount => _lines.Count(IsShown);
+    private bool IsShown(LogLine line) => line.Source is null || !_hidden.Contains(line.Source);
+
     internal void Toggle()
     {
         _userOpen = !Expanded;
         _openTarget = _userOpen ? 1 : 0;
         StartAnimation();
+        UserToggled?.Invoke(_userOpen);
     }
 
     // Short windows give the space to the monitors: the log folds to its header when the
@@ -93,7 +137,7 @@ internal sealed class PingLogPanel : Control
     }
 
     private int Dpi(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
-    private float ExpandedHeight => Inset + HeaderHeight + VisibleLines * LineHeight + BottomPad + Inset;
+    internal float ExpandedHeight => Inset + HeaderHeight + _visibleLines * LineHeight + BottomPad + Inset;
     private float CollapsedHeight => Inset + HeaderHeight + Inset;
 
     private void UpdateHeight()
@@ -194,9 +238,12 @@ internal sealed class PingLogPanel : Control
             g.DrawLines(chevron, [new PointF(-3.5f, -2f), new PointF(0, 2f), new PointF(3.5f, -2f)]);
         g.Restore(saved);
 
-        if (_openness <= 0 || _lines.Count == 0)
+        var shown = new List<LogLine>(_visibleLines + 1);
+        for (int i = _lines.Count - 1; i >= 0 && shown.Count <= _visibleLines; i--)
+            if (IsShown(_lines[i])) shown.Add(_lines[i]);
+        if (_openness <= 0 || shown.Count == 0)
         {
-            if (_openness > .4f && _lines.Count == 0)
+            if (_openness > .4f && shown.Count == 0)
             {
                 using var hint = new Font(Typography.MonoFamily, 8f * 96f / 72f, GraphicsUnit.Pixel);
                 using var hintBrush = new SolidBrush(Color.FromArgb((int)(255 * _openness), title));
@@ -217,11 +264,11 @@ internal sealed class PingLogPanel : Control
         // The newest line slides up into place; older lines ride along.
         float slide = Motion.Disabled ? 0 : (1 - Motion.EaseOutCubic((float)((_clock.Elapsed.TotalSeconds - _lastLine) / .3))) * LineHeight;
         bool showTime = body.Width > 360;
-        int count = Math.Min(_lines.Count, VisibleLines + 1);
-        float bottomY = panel.Top + HeaderHeight + VisibleLines * LineHeight - 2;
+        int count = shown.Count;
+        float bottomY = panel.Top + HeaderHeight + _visibleLines * LineHeight - 2;
         for (int i = 0; i < count; i++)
         {
-            var line = _lines[_lines.Count - 1 - i];
+            var line = shown[i];
             float y = bottomY - (i + 1) * LineHeight + slide;
             float lx = panel.Left + 14;
             int alpha = i == 0 && slide > 0 ? (int)(255 * (1 - slide / LineHeight)) : 255;

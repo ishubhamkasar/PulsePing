@@ -226,6 +226,40 @@ internal static partial class Checks
             card.DrawToBitmap(bitmap, card.ClientRectangle);
             Assert(bitmap.GetPixel(2, 2).ToArgb() == Themes.ModernLight.Background.ToArgb(), "Modern card did not leave the canvas margin around the rounded card.");
         }),
+        ("the ping log starts open and remembers when the user folds it", () =>
+        {
+            Assert(new AppSettings().PingLogOpen, "The ping log should be open by default.");
+            using var form = new MainForm();
+            Call(form, "OnLoad", EventArgs.Empty);
+            Call(form, "LayoutCards");
+            var log = Field<PingLogPanel>(form, "_pingLog");
+            Assert(log.Expanded, "The ping log did not start open at the startup window size.");
+            log.Toggle();
+            Assert(!log.Expanded && !Field<AppSettings>(form, "_settings").PingLogOpen, "Folding the log was not remembered.");
+            using var reopened = new MainForm(new AppSettings(PingLogOpen: false), settingsPath: null);
+            Assert(!Field<PingLogPanel>(reopened, "_pingLog").Expanded, "A remembered folded log reopened.");
+        }),
+        ("a popped-out monitor takes its ping log lines with it", () =>
+        {
+            using var form = new MainForm();
+            Call(form, "AddCard", false, null!);
+            var cards = Cards(form).ToArray();
+            MonitorCard first = cards[0], second = cards[1];
+            var main = Field<PingLogPanel>(form, "_pingLog");
+            var now = DateTime.Now;
+            Call(form, "OnMonitorSample", first, new PingEvent(now, true, 5));
+            Call(form, "OnMonitorSample", second, new PingEvent(now, true, 7));
+            var popup = Detach(form, first);
+            Assert(popup.PingLog is { } log && log.ShownLineCount == 1 && popup.Controls.Contains(log) && main.ShownLineCount == 1,
+                "Pop-out did not move the monitor's recent lines into its own log.");
+            Call(form, "OnMonitorSample", first, new PingEvent(now, false, 0));
+            Call(form, "OnMonitorSample", second, new PingEvent(now, true, 6));
+            Assert(popup.PingLog!.ShownLineCount == 2 && main.ShownLineCount == 2,
+                "Replies were not routed to the window that shows the monitor.");
+            popup.Close();
+            Assert(Registry(form).Find(first)!.Window is null && main.ShownLineCount == 4,
+                "Docking the monitor back did not return its lines to the main log.");
+        }),
         ("invalid monitor targets are flagged inline without a modal dialog", () =>
         {
             RecordedMessageBox.Messages.Clear();

@@ -34,6 +34,8 @@ internal sealed class DetachedMonitorWindow : Form
 {
     internal Action? ReturnToDashboard;
     internal Action? RefreshTitleBar;
+    // The popped-out monitor carries its own ping log (Modern style), holding only its host.
+    internal PingLogPanel? PingLog;
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);

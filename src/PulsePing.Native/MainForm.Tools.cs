@@ -84,7 +84,8 @@ internal sealed partial class MainForm
             AddHistory(transition);
             if (IsHandleCreated && !_hostsClosed) _statusToast.ShowStatus(transition);
         }
-        _pingLog.Add(host, sample);
+        _pingLog.Add(host, sample, card);
+        if (_hosts.Find(card)?.Window?.PingLog is { } windowLog) windowLog.Add(host, sample, card);
         if (alert is null || (!_popupAlerts && _emailRelay is null)) return;
 
         AddHistory(new StatusEntry(sample.Time, host, alert == "Unreachable"
