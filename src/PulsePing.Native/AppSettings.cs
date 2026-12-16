@@ -7,7 +7,8 @@ namespace PulsePingNative;
 
 // App-wide preferences: the defaults new monitors start with, and the chosen theme.
 // Stored beside the monitor library in %LOCALAPPDATA%\Netping Pro\settings.json.
-internal sealed record AppSettings(int DefaultIntervalSeconds = 1, int DefaultTimeoutMs = 900, bool DarkTheme = false)
+internal sealed record AppSettings(int DefaultIntervalSeconds = 1, int DefaultTimeoutMs = 900, bool DarkTheme = false,
+    VisualStyle Style = VisualStyle.Modern)
 {
     public const int MaxFileBytes = 16 * 1024;
     public static AppSettings Defaults { get; } = new();
@@ -18,7 +19,8 @@ internal sealed record AppSettings(int DefaultIntervalSeconds = 1, int DefaultTi
     public AppSettings Normalized() => this with
     {
         DefaultIntervalSeconds = Math.Clamp(DefaultIntervalSeconds, 1, 60),
-        DefaultTimeoutMs = Math.Clamp(DefaultTimeoutMs, 100, 5000)
+        DefaultTimeoutMs = Math.Clamp(DefaultTimeoutMs, 100, 5000),
+        Style = Enum.IsDefined(Style) ? Style : VisualStyle.Modern
     };
 
     // A missing, oversized or damaged file falls back to the defaults; it never blocks startup.

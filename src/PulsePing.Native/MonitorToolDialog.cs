@@ -58,6 +58,8 @@ internal sealed class MonitorToolDialog : Form
             foreach (ColumnHeader column in list.Columns)
                 column.Width = (int)Math.Round(column.Width * scale);
         PerformLayout();
+        UpdateBodyScroll();
+        _body.SizeChanged += (_, _) => UpdateBodyScroll();
         base.OnLoad(e);
     }
 
@@ -259,6 +261,22 @@ internal sealed class MonitorToolDialog : Form
         control.BackColor = _theme.Input;
         control.ForeColor = _theme.Foreground;
         if (control is TextBox text) text.BorderStyle = BorderStyle.FixedSingle;
+    }
+
+    // The body only scrolls when its rows really overflow; otherwise a stray light
+    // scrollbar showed beside short forms, which stood out in the dark theme.
+    private bool _sizingBody;
+    private void UpdateBodyScroll()
+    {
+        if (_sizingBody || !_body.IsHandleCreated) return;
+        _sizingBody = true;
+        try
+        {
+            int needed = _body.GetPreferredSize(new Size(_body.ClientSize.Width, 0)).Height;
+            bool overflow = needed > _body.Height + 1;
+            if (_body.AutoScroll != overflow) _body.AutoScroll = overflow;
+        }
+        finally { _sizingBody = false; }
     }
 
     private int AddRow(RowStyle style)

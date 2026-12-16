@@ -84,6 +84,7 @@ internal sealed partial class MainForm
             AddHistory(transition);
             if (IsHandleCreated && !_hostsClosed) _statusToast.ShowStatus(transition);
         }
+        _pingLog.Add(host, sample);
         if (alert is null || (!_popupAlerts && _emailRelay is null)) return;
 
         AddHistory(new StatusEntry(sample.Time, host, alert == "Unreachable"
@@ -374,10 +375,23 @@ internal sealed partial class MainForm
         dialog.ShowDialog(this);
     }
 
-    private void ChooseTheme(AppTheme theme)
+    private void ChooseTheme(bool dark)
     {
-        ApplyTheme(theme);
-        PersistSettings(_settings with { DarkTheme = ReferenceEquals(theme, Themes.Dark) });
+        CrossFade.Run(this, () => ApplyTheme(Themes.For(_style, dark)));
+        PersistSettings(_settings with { DarkTheme = dark });
+    }
+
+    // Switches between Modern, Classic and Native live, cross-fading from the old look.
+    private void ApplyVisualStyle(VisualStyle style, bool dark)
+    {
+        CrossFade.Run(this, () =>
+        {
+            _style = style;
+            UpdatePingLogFit();
+            foreach (var host in _hosts.All) host.Card.SetVisualStyle(style);
+            ApplyTheme(Themes.For(style, dark));
+            LayoutCards();
+        });
     }
 
     // Saves app preferences when this window owns a settings file. Failure keeps the
@@ -395,37 +409,56 @@ internal sealed partial class MainForm
 
     private void ShowAppSettings()
     {
-        using var dialog = new MonitorToolDialog("Settings", _theme, new Size(560, 430),
+        using var dialog = new MonitorToolDialog("Settings", _theme, new Size(580, 500),
             "", "Defaults for new monitors and how Netping Pro looks.");
         var interval = new NumericUpDown { Minimum = 1, Maximum = 60, Value = _settings.DefaultIntervalSeconds };
         var timeout = new NumericUpDown { Minimum = 100, Maximum = 5000, Increment = 100, Value = _settings.DefaultTimeoutMs };
         var applyAll = new CheckBox { Text = "Also apply interval and timeout to the current monitors", AutoSize = true };
-        var dark = new CheckBox { Text = "Use the dark theme", AutoSize = true, Checked = ReferenceEquals(_theme, Themes.Dark) };
+        Action? restyle = null;
+        var styles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
+        RadioButton Style(string text, VisualStyle style, string tip)
+        {
+            var radio = new RadioButton
+            {
+                Text = text, AutoSize = true, Checked = _style == style, Tag = style,
+                Margin = new Padding(0, 2, 18, 2), ForeColor = _theme.Foreground, AccessibleDescription = tip
+            };
+            styles.Controls.Add(radio);
+            return radio;
+        }
+        Style("Modern", VisualStyle.Modern, "Rounded cards, live packet path, gradient sparkline and a ping log.");
+        Style("Classic", VisualStyle.Classic, "The Netping Pro 3.0 dashboard with reply history and status bands.");
+        Style("Native", VisualStyle.Native, "Windows system colours and plain, square controls.");
+        var dark = new CheckBox { Text = "Use the dark theme", AutoSize = true, Checked = _theme.IsDark };
         dialog.Add("Ping interval (seconds)", interval);
         dialog.Add("Timeout (milliseconds)", timeout);
         dialog.Add("", applyAll);
+        dialog.Add("Visual style", styles);
+        styles.BackColor = _theme.Background;
         dialog.Add("", dark);
-        dialog.AddNote("New monitors start with these values. Each monitor can still be tuned from its own settings button. One second is the default interval.");
+        dialog.AddNote("New monitors start with these values; each monitor can still be tuned from its own settings button. One second is the default interval. Visual style and theme apply immediately.");
         dialog.AddButton("Save", () =>
         {
+            var style = styles.Controls.OfType<RadioButton>().FirstOrDefault(radio => radio.Checked)?.Tag is VisualStyle picked ? picked : _style;
             var updated = _settings with
             {
                 DefaultIntervalSeconds = (int)interval.Value,
                 DefaultTimeoutMs = (int)timeout.Value,
-                DarkTheme = dark.Checked
+                DarkTheme = dark.Checked,
+                Style = style
             };
             if (applyAll.Checked)
                 foreach (var host in _hosts.All) host.Card.ApplyDefaults(updated.DefaultIntervalSeconds, updated.DefaultTimeoutMs);
             else
                 foreach (var host in _hosts.All.Where(item => item.Card.Address.Length == 0))
                     host.Card.ApplyDefaults(updated.DefaultIntervalSeconds, updated.DefaultTimeoutMs);
-            AppTheme theme = updated.DarkTheme ? Themes.Dark : Themes.Light;
-            if (!ReferenceEquals(theme, _theme)) ApplyTheme(theme);
-            PersistSettings(updated);
             dialog.Close();
+            // Restyle once the dialog is gone, so the cross-fade snapshot shows only the dashboard.
+            if (style != _style || updated.DarkTheme != _theme.IsDark) restyle = () => ApplyVisualStyle(style, updated.DarkTheme);
+            PersistSettings(updated);
         });
-        dialog.AcceptButton = null;
         dialog.ShowDialog(this);
+        if (restyle is not null) { Update(); restyle(); }
     }
 
     private bool SaveLibrary(Action rollback)

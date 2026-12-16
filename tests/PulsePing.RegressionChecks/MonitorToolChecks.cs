@@ -190,13 +190,41 @@ internal static partial class Checks
         ("new monitors start with the configured default interval and theme", () =>
         {
             using var form = new MainForm(new AppSettings(7, 1500, true), settingsPath: null);
-            Assert(ReferenceEquals(Field<AppTheme>(form, "_theme"), Themes.Dark), "Saved dark theme was not applied at startup.");
+            Assert(ReferenceEquals(Field<AppTheme>(form, "_theme"), Themes.ModernDark), "Saved dark theme was not applied at startup.");
             Assert(Cards(form).All(card => Session(card).IntervalSeconds == 7 && Session(card).TimeoutMs == 1500),
                 "Startup monitors ignored the default interval and timeout.");
             Call(form, "AddCard", false, null!);
             Assert(Session(Cards(form)[^1]).IntervalSeconds == 7, "A new monitor ignored the default interval.");
             using var plain = new MainForm();
             Assert(Cards(plain).All(card => Session(card).IntervalSeconds == 1), "The default interval is no longer 1 second.");
+        }),
+        ("visual styles switch live and keep the dashboard intact", () =>
+        {
+            using var form = new MainForm(new AppSettings(Style: VisualStyle.Classic), settingsPath: null);
+            Assert(ReferenceEquals(Field<AppTheme>(form, "_theme"), Themes.Light) && !Field<PingLogPanel>(form, "_pingLog").Visible,
+                "Classic did not start with the 3.0 palette and without the ping log.");
+            var before = Cards(form).ToArray();
+            foreach (var style in new[] { VisualStyle.Modern, VisualStyle.Native, VisualStyle.Classic })
+            {
+                foreach (bool dark in new[] { false, true })
+                {
+                    Call(form, "ApplyVisualStyle", style, dark);
+                    Assert(ReferenceEquals(Field<AppTheme>(form, "_theme"), Themes.For(style, dark)) &&
+                        Cards(form).SequenceEqual(before) &&
+                        Cards(form).All(card => Field<VisualStyle>(card, "_style") == style && ReferenceEquals(Field<AppTheme>(card, "_theme"), Themes.For(style, dark))),
+                        $"Switching to {style} (dark={dark}) lost cards or left a card behind.");
+                    Assert(Field<VisualStyle>(form, "_style") == style, "The dashboard style did not follow the switch.");
+                }
+            }
+            Assert(new AppSettings().Style == VisualStyle.Modern, "Modern is not the default for new installs.");
+            using var card = new MonitorCard(Themes.ModernLight, new ControlledPing(), new ControlledScheduler());
+            card.SetBounds(0, 0, 360, 320);
+            card.SetVisualStyle(VisualStyle.Modern);
+            Session(card).Start("127.0.0.1");
+            Finish(Probe(card), 0, latency: 12);
+            using var bitmap = new Bitmap(card.Width, card.Height);
+            card.DrawToBitmap(bitmap, card.ClientRectangle);
+            Assert(bitmap.GetPixel(2, 2).ToArgb() == Themes.ModernLight.Background.ToArgb(), "Modern card did not leave the canvas margin around the rounded card.");
         }),
         ("invalid monitor targets are flagged inline without a modal dialog", () =>
         {
