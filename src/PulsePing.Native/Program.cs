@@ -2338,9 +2338,9 @@ internal sealed class MonitorCard : Control, IFrameAnimated
                 g.DrawString("You", smallFont, muted, x, pathY - you.Height / 2 - .5f, typographic);
                 trackLeft = x + you.Width + 8;
             }
-            // The "You" end is a small node matching the packet colour.
-            using (var youNode = new SolidBrush(Color.FromArgb(DarkTheme ? 200 : 170, SparkTeal)))
-                g.FillEllipse(youNode, trackLeft, pathY - 3f, 6, 6);
+            // The "You" end is a plain small node.
+            using (var youNode = new SolidBrush(Color.FromArgb(DarkTheme ? 150 : 120, _theme.Muted)))
+                g.FillEllipse(youNode, trackLeft + .5f, pathY - 2.5f, 5, 5);
             trackLeft += 11;
             float hostX = right - timeSize.Width - 14;
             float trackRight = hostX - 9;
@@ -2521,22 +2521,22 @@ internal sealed class MonitorCard : Control, IFrameAnimated
     private void DrawModernPacket(Graphics g, float trackLeft, float trackRight, float hostX, float y, bool success)
     {
         double age = _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds;
-        const double leg = PacketLegSeconds, trailStep = .016;
-        const int trail = 9;
+        const double leg = PacketLegSeconds;
         if (age < 0 || age >= 2 * leg + .5) return;
         float span = trackRight - trackLeft;
         // Position (and alpha) of the packet at a given age; lost packets fade out mid-path.
         (float X, float Alpha, bool Out)? At(double a)
         {
             if (a < 0) return null;
-            if (a < leg) return (trackLeft + span * Motion.SmoothStep((float)(a / leg)), 1, true);
+            if (a < leg) return (trackLeft + span * Motion.SmoothStep((float)(a / leg)), Motion.SmoothStep((float)(a / leg) / .15f), true);
             if (!success)
             {
                 return null;
             }
             if (a >= 2 * leg) return null;
             float t = Motion.SmoothStep((float)((a - leg) / leg));
-            return (trackRight - span * t, 1 - Motion.SmoothStep(Math.Clamp((t - .8f) / .2f, 0, 1)), false);
+            // Home stretch: the dot fades before it reaches the "You" node, so the two never pile up.
+            return (trackRight - span * t, 1 - Motion.SmoothStep(Math.Clamp((t - .62f) / .3f, 0, 1)), false);
         }
         Color outColor = SparkBlue, backColor = success ? SparkTeal : _theme.Offline;
 
@@ -2568,35 +2568,21 @@ internal sealed class MonitorCard : Control, IFrameAnimated
         var (px, alpha, outbound) = now;
         Color color = outbound ? outColor : backColor;
 
-        // The path lights up behind the packet: a short gradient streak along the track.
-        if (At(Math.Max(outbound ? 0 : leg, age - trail * trailStep)) is { } tailPoint && tailPoint.X is var tailX && Math.Abs(px - tailX) > 1)
+        // One clean dot with a soft glow that hugs it: a radial falloff a few px beyond the dot.
+        const float core = 3.4f, reach = 7.5f;
+        using (var glowPath = new GraphicsPath())
         {
-            float from = Math.Min(tailX, px), to = Math.Max(tailX, px);
-            Color head = Color.FromArgb((int)((DarkTheme ? 170 : 140) * alpha), color), tail = Color.FromArgb(0, color);
-            using var streak = new LinearGradientBrush(new RectangleF(from - 1, y - 2, to - from + 2, 4),
-                outbound ? tail : head, outbound ? head : tail, LinearGradientMode.Horizontal);
-            using var streakPen = new Pen(streak, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawLine(streakPen, from, y, to, y);
+            glowPath.AddEllipse(px - reach, y - reach, reach * 2, reach * 2);
+            using var glow = new PathGradientBrush(glowPath)
+            {
+                CenterPoint = new PointF(px, y),
+                CenterColor = Color.FromArgb((int)((DarkTheme ? 120 : 95) * alpha), color),
+                SurroundColors = [Color.FromArgb(0, color)]
+            };
+            g.FillPath(glow, glowPath);
         }
-        // Comet trail: earlier positions of the same motion, fading and shrinking.
-        for (int k = trail; k >= 1; k--)
-        {
-            if (At(age - k * trailStep) is not { } ghostPoint || ghostPoint.Out != outbound) continue;
-            var (tx, ta, _) = ghostPoint;
-            float fade = (1 - k / (float)(trail + 1)) * .5f * ta * alpha;
-            float r = 3.4f * (1 - k * .07f);
-            using var ghost = new SolidBrush(Color.FromArgb((int)(255 * fade), color));
-            g.FillEllipse(ghost, tx - r, y - r, r * 2, r * 2);
-        }
-        float glow = 8f, core = 3.6f;
-        using (var outer = new SolidBrush(Color.FromArgb((int)((DarkTheme ? 46 : 34) * alpha), color)))
-            g.FillEllipse(outer, px - glow * 1.5f, y - glow * 1.5f, glow * 3, glow * 3);
-        using (var halo = new SolidBrush(Color.FromArgb((int)((DarkTheme ? 96 : 76) * alpha), color)))
-            g.FillEllipse(halo, px - glow, y - glow, glow * 2, glow * 2);
         using (var dot = new SolidBrush(Color.FromArgb((int)(255 * alpha), color)))
             g.FillEllipse(dot, px - core, y - core, core * 2, core * 2);
-        using (var spark = new SolidBrush(Color.FromArgb((int)(220 * alpha), Color.White)))
-            g.FillEllipse(spark, px - 1.3f, y - 1.3f, 2.6f, 2.6f);
     }
 
     private void DrawHeaderBand(Graphics g)
