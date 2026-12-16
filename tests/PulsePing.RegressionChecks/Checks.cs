@@ -216,9 +216,9 @@ internal static partial class Checks
             var initialCards = Cards(form);
             Assert(initialCards.All(card => Field<bool>(card, "ShowResponseTimestamps")),
                 "Wide monitor panels should show response timestamps.");
-            Assert(form.ClientSize.Width >= 2 * form.ClientSize.Height &&
-                initialCards.All(card => card.Width > card.Height),
-                "The startup window and both monitor panes should be landscape.");
+            Assert(form.ClientSize.Width > form.ClientSize.Height &&
+                initialCards.All(card => card.Width * 96 / form.DeviceDpi >= 300),
+                "The startup window should be landscape with two full-width monitor panes.");
             foreach (var card in initialCards)
             {
                 var footer = ((Rectangle Address, Rectangle Ping, Rectangle Pause))Call(card, "FooterBounds")!;

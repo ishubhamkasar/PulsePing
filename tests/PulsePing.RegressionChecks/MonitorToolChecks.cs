@@ -226,6 +226,26 @@ internal static partial class Checks
             card.DrawToBitmap(bitmap, card.ClientRectangle);
             Assert(bitmap.GetPixel(2, 2).ToArgb() == Themes.ModernLight.Background.ToArgb(), "Modern card did not leave the canvas margin around the rounded card.");
         }),
+        ("every launch opens at the size that shows two full cards and five log lines", () =>
+        {
+            using var form = new MainForm();
+            Call(form, "OnLoad", EventArgs.Empty);
+            Call(form, "LayoutCards");
+            float scale = form.DeviceDpi / 96f;
+            var work = Screen.FromControl(form).WorkingArea.Size;
+            int chromeW = form.Width - form.ClientSize.Width, chromeH = form.Height - form.ClientSize.Height;
+            var expected = new Size(
+                Math.Min((int)Math.Round(MainForm.StartupWidth * scale), work.Width - chromeW),
+                Math.Min((int)Math.Round(MainForm.StartupHeight * scale), work.Height - chromeH));
+            Assert(form.ClientSize == expected, $"Startup size was {form.ClientSize}, expected {expected}.");
+            if (expected.Height == (int)Math.Round(MainForm.StartupHeight * scale))
+            {
+                var log = Field<PingLogPanel>(form, "_pingLog");
+                Assert(Field<bool>(log, "_present") && log.Expanded && log.Height >= log.ExpandedHeight * scale - 1, "The ping log should be open at the startup size.");
+                Assert(log.ExpandedHeight >= 46 + 5 * 17, "The startup ping log should show at least five lines.");
+                Assert(Cards(form).All(card => card.Height / scale >= 330), "Startup cards are too short to show every Modern row.");
+            }
+        }),
         ("the ping log starts open and remembers when the user folds it", () =>
         {
             Assert(new AppSettings().PingLogOpen, "The ping log should be open by default.");

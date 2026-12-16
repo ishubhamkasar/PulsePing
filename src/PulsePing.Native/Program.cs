@@ -542,8 +542,9 @@ internal sealed class CanvasPanel : Panel
 
 internal sealed partial class MainForm : Form
 {
-    private const int StartupWidth = 760;
-    private const int StartupHeight = 352;
+    internal const int StartupWidth = 760;
+    // Two full Modern cards side by side and the ping log open with five lines, nothing cut off.
+    internal const int StartupHeight = 520;
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute,
         ref int value, int valueSize);
@@ -665,6 +666,8 @@ internal sealed partial class MainForm : Form
         ClientSize = new Size(
             Math.Min(Dpi(StartupWidth), Math.Max(1, workArea.Width - (Width - ClientSize.Width))),
             Math.Min(Dpi(StartupHeight), Math.Max(1, workArea.Height - (Height - ClientSize.Height))));
+        // Every launch opens at this size, centred on the screen it opens on.
+        if (StartPosition == FormStartPosition.CenterScreen) CenterToScreen();
     }
 
     // The ping log is part of the Modern style. Short windows give its space to the monitors:
