@@ -217,20 +217,82 @@ internal static class MenuGlyphs
         return bitmap;
     }
 
+    // Popup chrome for every menu: no old square drop shadow, Windows 11 rounded corners with a
+    // faint accent hairline (DWM draws it anti-aliased, with its own soft shadow), and a short fade-in.
+    private static void Modernize(ToolStripDropDown menu, AppTheme theme)
+    {
+        menu.DropShadowEnabled = false;
+        menu.HandleCreated += (_, _) => Round(menu, theme);
+        if (menu.IsHandleCreated) Round(menu, theme);
+        menu.Opening += (_, _) => { if (!Motion.Disabled) menu.Opacity = 0; };
+        menu.Opened += (_, _) =>
+        {
+            if (Motion.Disabled) { menu.Opacity = 1; return; }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var timer = new System.Windows.Forms.Timer { Interval = Motion.FrameMilliseconds };
+            timer.Tick += (_, _) =>
+            {
+                float t = Motion.EaseOutCubic((float)(clock.Elapsed.TotalSeconds / .14));
+                if (!menu.IsDisposed) menu.Opacity = t;
+                if (t >= 1 || menu.IsDisposed) { timer.Stop(); timer.Dispose(); }
+            };
+            timer.Start();
+        };
+    }
+
+    private static void Round(ToolStripDropDown menu, AppTheme theme)
+    {
+        try
+        {
+            int round = 2; // DWMWCP_ROUND
+            Rounded = DwmSetWindowAttribute(menu.Handle, 33, ref round, sizeof(int)) == 0;
+            Color tint = DrawingTools.Mix(theme.Card, theme.Accent, theme.IsDark ? .32f : .22f);
+            int colorRef = tint.R | tint.G << 8 | tint.B << 16;
+            _ = DwmSetWindowAttribute(menu.Handle, 34, ref colorRef, sizeof(int)); // DWMWA_BORDER_COLOR
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+    }
+
+    // True once Windows has rounded a menu (Windows 11); the renderer then leaves the border to DWM.
+    internal static bool Rounded { get; private set; }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int valueSize);
+
+    // The menu has no window yet, so its DeviceDpi can still read 96; use the screen DPI instead.
+    private static float MenuScale(ToolStrip menu)
+    {
+        if (menu.IsHandleCreated) return menu.DeviceDpi / 96f;
+        using var screen = Graphics.FromHwnd(IntPtr.Zero);
+        return Math.Max(menu.DeviceDpi, screen.DpiX) / 96f;
+    }
+
     internal static void Style(ContextMenuStrip menu, AppTheme theme)
     {
         if (SystemInformation.HighContrast) return;
         menu.Renderer = new FluentMenuRenderer(theme);
         menu.BackColor = theme.Card;
         menu.ForeColor = theme.Foreground;
-        menu.Padding = new Padding(4, 6, 4, 6);
+        float ui = MenuScale(menu);
+        menu.Padding = new Padding((int)(4 * ui), (int)(6 * ui), (int)(4 * ui), (int)(6 * ui));
         menu.ShowImageMargin = true;
+        Modernize(menu, theme);
+        // ToolStripDropDownMenu rewrites its own Padding for the image margin, so breathing room above
+        // the first and below the last item comes from their margins.
+        if (menu.Items.Count > 0)
+        {
+            menu.Items[0].Margin = new Padding(0, (int)(4 * ui), 0, 0);
+            var last = menu.Items[^1];
+            last.Margin = new Padding(0, last == menu.Items[0] ? (int)(4 * ui) : 0, 0, (int)(4 * ui));
+        }
         foreach (ToolStripItem item in menu.Items)
         {
             item.ForeColor = item.Enabled ? theme.Foreground : theme.Muted;
             if (item is ToolStripMenuItem menuItem)
             {
-                menuItem.Padding = new Padding(4, 5, 10, 5);
+                menuItem.Padding = new Padding((int)(4 * ui), (int)(4 * ui), (int)(12 * ui), (int)(4 * ui));
+                if (menuItem.HasDropDownItems && menuItem.DropDown is ToolStripDropDownMenu sub) { sub.Renderer = menu.Renderer; Modernize(sub, theme); }
                 if (menuItem.Tag is string glyph)
                     menuItem.Image = Render(glyph, item.Enabled ? DrawingTools.Mix(theme.Foreground, theme.Muted, .35f) : theme.Muted, menu.DeviceDpi);
             }
@@ -256,6 +318,7 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
+        if (MenuGlyphs.Rounded && e.ToolStrip is ToolStripDropDown) return;
         using var pen = new Pen(_theme.Border);
         var bounds = e.ToolStrip.ClientRectangle;
         e.Graphics.DrawRectangle(pen, 0, 0, bounds.Width - 1, bounds.Height - 1);
@@ -269,8 +332,8 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
-        var rect = new RectangleF(3 * scale, 1, e.Item.Width - 6 * scale, e.Item.Height - 2);
-        using var path = DrawingTools.Rounded(rect, 5 * scale);
+        var rect = new RectangleF(4 * scale, 1, e.Item.Width - 8 * scale, e.Item.Height - 2);
+        using var path = DrawingTools.Rounded(rect, 6 * scale);
         using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .12f));
         g.FillPath(fill, path);
         using var marker = new SolidBrush(_theme.Accent);
@@ -286,10 +349,38 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         e.Graphics.DrawLine(pen, 12 * scale, y, e.Item.Width - 12 * scale, y);
     }
 
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        e.ArrowColor = e.Item?.Enabled == false ? _theme.Muted : DrawingTools.Mix(_theme.Foreground, _theme.Muted, .4f);
+        base.OnRenderArrow(e);
+    }
+
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
         e.TextColor = e.Item.Enabled ? _theme.Foreground : _theme.Muted;
         base.OnRenderItemText(e);
+    }
+
+    // Checked items with their own glyph: a soft rounded accent tile behind the glyph, never the
+    // square blue check background of the stock renderer.
+    protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
+    {
+        if (e.Image is null) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = e.ImageRectangle;
+        r.Offset((int)(4 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f), 0);
+        if (e.Item is ToolStripMenuItem { Checked: true })
+        {
+            float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
+            var tile = RectangleF.Inflate(r, 3 * scale, 3 * scale);
+            using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, _theme.IsDark ? .26f : .16f));
+            using var path = DrawingTools.Rounded(tile, 5 * scale);
+            g.FillPath(fill, path);
+            using var ring = new Pen(Color.FromArgb(150, _theme.Accent), Math.Max(1f, scale));
+            g.DrawPath(ring, path);
+        }
+        g.DrawImage(e.Image, r);
     }
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
@@ -297,6 +388,9 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = e.ImageRectangle;
+        r.Offset((int)(4 * (e.ToolStrip?.DeviceDpi ?? 96) / 96f), 0);
+        // A checked item with its own glyph draws its tile in OnRenderItemImage.
+        if (e.Item is ToolStripMenuItem { Image: not null }) return;
         using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .16f));
         using var path = DrawingTools.Rounded(new RectangleF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 4);
         g.FillPath(fill, path);

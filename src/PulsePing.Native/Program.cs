@@ -1121,7 +1121,7 @@ internal sealed partial class MainForm : Form
         // The flyout touches the button so there is no gap to cross.
         var anchor = _columnsButton.PointToScreen(new Point(0, _columnsButton.Height));
         var area = Screen.FromControl(this).WorkingArea;
-        flyout.Location = new Point(Math.Clamp(anchor.X, area.Left, Math.Max(area.Left, area.Right - flyout.Width)), anchor.Y);
+        flyout.PlacePanel(new Point(Math.Clamp(anchor.X, area.Left, Math.Max(area.Left, area.Right - flyout.PanelBounds.Width)), anchor.Y));
         flyout.FormClosed += (_, _) => { if (ReferenceEquals(_columnFlyout, flyout)) _columnFlyout = null; flyout.Dispose(); };
         flyout.Show(this);
     }
