@@ -1116,8 +1116,10 @@ internal sealed partial class MainForm : Form
     {
         if (_columnFlyout is { IsDisposed: false }) return;
         var flyout = _columnFlyout = new ColumnsFlyout(_theme, CurrentLayout, ChooseLayout,
-            () => !_columnsButton.IsDisposed && _columnsButton.RectangleToScreen(_columnsButton.ClientRectangle).Contains(Cursor.Position), DeviceDpi / 96f);
-        var anchor = _columnsButton.PointToScreen(new Point(0, _columnsButton.Height + Dpi(4)));
+            () => _columnsButton.IsDisposed ? Rectangle.Empty : _columnsButton.RectangleToScreen(_columnsButton.ClientRectangle), DeviceDpi / 96f);
+        _toolbarTips.Hide(_columnsButton);
+        // The flyout touches the button so there is no gap to cross.
+        var anchor = _columnsButton.PointToScreen(new Point(0, _columnsButton.Height));
         var area = Screen.FromControl(this).WorkingArea;
         flyout.Location = new Point(Math.Clamp(anchor.X, area.Left, Math.Max(area.Left, area.Right - flyout.Width)), anchor.Y);
         flyout.FormClosed += (_, _) => { if (ReferenceEquals(_columnFlyout, flyout)) _columnFlyout = null; flyout.Dispose(); };
@@ -1420,7 +1422,6 @@ internal sealed partial class MainForm : Form
         ConfigureButton(_columnsButton, "", "", false);
         _columnsButton.AccessibleName = "Columns";
         _columnsButton.AccessibleDescription = "Choose how many columns the monitors use. Hover to preview the layouts; Enter opens the list.";
-        _toolbarTips.SetToolTip(_columnsButton, "Columns");
         ConfigureButton(_bulkButton, "", "Start / pause all", false);
         _addButton.TabTint = _columnsButton.TabTint = _bulkButton.TabTint = null;
 

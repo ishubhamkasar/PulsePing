@@ -46,16 +46,17 @@ internal sealed class ColumnsFlyout : Form
     private readonly Action<LayoutChoice> _choose;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = Motion.FrameMilliseconds };
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    private readonly Func<bool> _pointerOnOwner;
+    private readonly Func<Rectangle> _ownerBounds;
+    private double _outsideSince = -1;
     private int _hover = -1;
     private bool _closing;
 
-    public ColumnsFlyout(AppTheme theme, LayoutChoice current, Action<LayoutChoice> choose, Func<bool> pointerOnOwner, float scale)
+    public ColumnsFlyout(AppTheme theme, LayoutChoice current, Action<LayoutChoice> choose, Func<Rectangle> ownerBounds, float scale)
     {
         _theme = theme;
         _current = current;
         _choose = choose;
-        _pointerOnOwner = pointerOnOwner;
+        _ownerBounds = ownerBounds;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -94,8 +95,18 @@ internal sealed class ColumnsFlyout : Form
     {
         double t = _clock.Elapsed.TotalSeconds / (!Motion.Disabled ? .12 : .001);
         if (!_closing) Opacity = Math.Min(1, t);
-        // Close once the pointer has left both the button and the flyout.
-        if (!_closing && !_pointerOnOwner() && !Bounds.Contains(Cursor.Position)) BeginClose();
+        // Close only once the pointer has stayed outside the button, the flyout and the strip between
+        // them for a moment, so a quick or diagonal move from the icon to a thumbnail never loses it.
+        if (!_closing)
+        {
+            Rectangle owner = _ownerBounds();
+            Rectangle zone = Rectangle.Union(owner, Bounds);
+            zone.Inflate((int)(6 * Scale), (int)(6 * Scale));
+            double now = _clock.Elapsed.TotalSeconds;
+            if (zone.Contains(Cursor.Position)) _outsideSince = -1;
+            else if (_outsideSince < 0) _outsideSince = now;
+            else if (now - _outsideSince >= .3) BeginClose();
+        }
         if (_closing)
         {
             Opacity = Math.Max(0, Opacity - .2);
