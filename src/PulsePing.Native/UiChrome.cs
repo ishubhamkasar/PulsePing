@@ -5,6 +5,90 @@ namespace PulsePingNative;
 // Shared visual pieces for menus and tool windows: a titled header, a rounded input frame,
 // and a themed menu renderer with Windows icon-font glyphs.
 
+// One motion vocabulary for the whole app: shared durations and easing curves, so hover,
+// status and toast transitions feel like one system instead of a set of unrelated timers.
+internal static class Motion
+{
+    public const double HoverSeconds = .12;
+    public const double PressSeconds = .08;
+    public const double StatusFadeSeconds = .35;
+    public const double ResponseSeconds = .72;
+    public const double ToastInSeconds = .22;
+    public const double ToastOutSeconds = .18;
+    public const int FrameMilliseconds = 15;
+
+    public static float SmoothStep(float t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    public static float EaseOutCubic(float t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        float inverse = 1 - t;
+        return 1 - inverse * inverse * inverse;
+    }
+
+    // Frame-rate independent smoothing: the same feel whether a tick lands after 10 or 30 ms.
+    public static float Approach(float current, float target, double elapsedSeconds, double timeConstant)
+    {
+        float blend = (float)(1 - Math.Exp(-Math.Max(0, elapsedSeconds) / Math.Max(.001, timeConstant)));
+        return current + (target - current) * blend;
+    }
+
+    public static bool Disabled => !SystemInformation.UIEffectsEnabled;
+}
+
+// Drives short hover and press transitions for many small controls from a single UI timer.
+// A control registers while it is moving toward its target and drops out when it arrives,
+// so an idle window runs no timer at all.
+internal static class HoverAnimator
+{
+    private static readonly System.Windows.Forms.Timer Timer = new() { Interval = Motion.FrameMilliseconds };
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+    private static readonly List<IHoverAnimated> Active = [];
+    private static double _last;
+
+    static HoverAnimator() => Timer.Tick += (_, _) => Step();
+
+    internal interface IHoverAnimated
+    {
+        // Advances by the elapsed time; returns true while still animating.
+        bool Advance(double elapsedSeconds);
+        bool IsDisposed { get; }
+    }
+
+    public static void Start(IHoverAnimated item)
+    {
+        if (!Active.Contains(item)) Active.Add(item);
+        if (Timer.Enabled) return;
+        _last = Clock.Elapsed.TotalSeconds;
+        Timer.Start();
+    }
+
+    private static void Step()
+    {
+        double now = Clock.Elapsed.TotalSeconds;
+        double elapsed = Math.Min(.1, now - _last);
+        _last = now;
+        for (int index = Active.Count - 1; index >= 0; index--)
+        {
+            var item = Active[index];
+            if (item.IsDisposed || !item.Advance(elapsed)) Active.RemoveAt(index);
+        }
+        if (Active.Count == 0) Timer.Stop();
+    }
+
+    // Moves a 0..1 value toward its target at a constant rate over the given duration.
+    public static float Toward(float value, float target, double elapsed, double duration)
+    {
+        if (Motion.Disabled || duration <= 0) return target;
+        float step = (float)(elapsed / duration);
+        return value < target ? Math.Min(target, value + step) : Math.Max(target, value - step);
+    }
+}
+
 internal sealed class DialogHeader : Control
 {
     private readonly AppTheme _theme;
@@ -196,6 +280,8 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         using var fill = new SolidBrush(DrawingTools.Mix(_theme.Card, _theme.Accent, .16f));
         using var path = DrawingTools.Rounded(new RectangleF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 4);
         g.FillPath(fill, path);
+        // Items with their own glyph (Light/Dark theme) show the selection as a tinted tile behind it.
+        if (e.Item is ToolStripMenuItem { Image: not null }) return;
         float scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
         using var pen = new Pen(_theme.Accent, 1.8f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, u = r.Width / 16f;

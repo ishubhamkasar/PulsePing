@@ -5,6 +5,10 @@ internal sealed class DashboardScrollBar : Control
 {
     private readonly Panel _panel;
     private int? _dragOffset;
+    private bool _hovered;
+
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
 
     internal DashboardScrollBar(Panel panel)
     {
@@ -43,8 +47,11 @@ internal sealed class DashboardScrollBar : Control
         var thumb = Thumb;
         if (thumb.Height <= 0 || thumb.Width <= 0) return;
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        // The thumb widens and brightens under the pointer, like the Windows 11 overlay scrollbar.
+        if (!_hovered && !_dragOffset.HasValue) thumb = Rectangle.Inflate(thumb, -Math.Max(0, thumb.Width / 4), 0);
+        if (thumb.Width <= 0) return;
         using var path = DrawingTools.Rounded(thumb, Math.Min(thumb.Width, thumb.Height) / 2f);
-        using var fill = new SolidBrush(_dragOffset.HasValue ? ControlPaint.Light(ForeColor) : ForeColor);
+        using var fill = new SolidBrush(_dragOffset.HasValue ? ControlPaint.Light(ForeColor) : _hovered ? DrawingTools.Mix(ForeColor, Color.White, .18f) : ForeColor);
         e.Graphics.FillPath(fill, path);
     }
 

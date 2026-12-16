@@ -478,7 +478,7 @@ internal sealed class TraceRouteDialog : Form
         private bool _running, _started, _follow = true;
         private float _scroll, _scrollTarget;
         private int _hover = -1;
-        private double _nextEntry;
+        private double _nextEntry, _lastTick;
 
         internal IReadOnlyList<TraceHop> Hops => _hops;
 
@@ -490,8 +490,12 @@ internal sealed class TraceRouteDialog : Form
             AccessibleName = "Route timeline. Each router on the path to the target is listed with its response times.";
             _timer.Tick += (_, _) =>
             {
+                // Time-based easing: scrolling glides at the same speed whatever the tick jitter.
+                double now = _clock.Elapsed.TotalSeconds;
+                double elapsed = Math.Min(.034, now - _lastTick);
+                _lastTick = now;
                 float delta = _scrollTarget - _scroll;
-                _scroll = Math.Abs(delta) < .5f ? _scrollTarget : _scroll + delta * .18f;
+                _scroll = Math.Abs(delta) < .5f ? _scrollTarget : Motion.Approach(_scroll, _scrollTarget, elapsed, .075);
                 Invalidate();
                 if (!_running && Math.Abs(delta) < .5f && _clock.Elapsed.TotalSeconds > _nextEntry + JumpSeconds + .4)
                     _timer.Stop();

@@ -374,6 +374,60 @@ internal sealed partial class MainForm
         dialog.ShowDialog(this);
     }
 
+    private void ChooseTheme(AppTheme theme)
+    {
+        ApplyTheme(theme);
+        PersistSettings(_settings with { DarkTheme = ReferenceEquals(theme, Themes.Dark) });
+    }
+
+    // Saves app preferences when this window owns a settings file. Failure keeps the
+    // in-memory choice for this session and tells the user once.
+    private void PersistSettings(AppSettings settings)
+    {
+        _settings = settings.Normalized();
+        if (_settingsPath is null) return;
+        try { _settings.Save(_settingsPath); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ShowToolError("Could not save settings. They apply to this session only.");
+        }
+    }
+
+    private void ShowAppSettings()
+    {
+        using var dialog = new MonitorToolDialog("Settings", _theme, new Size(560, 430),
+            "", "Defaults for new monitors and how Netping Pro looks.");
+        var interval = new NumericUpDown { Minimum = 1, Maximum = 60, Value = _settings.DefaultIntervalSeconds };
+        var timeout = new NumericUpDown { Minimum = 100, Maximum = 5000, Increment = 100, Value = _settings.DefaultTimeoutMs };
+        var applyAll = new CheckBox { Text = "Also apply interval and timeout to the current monitors", AutoSize = true };
+        var dark = new CheckBox { Text = "Use the dark theme", AutoSize = true, Checked = ReferenceEquals(_theme, Themes.Dark) };
+        dialog.Add("Ping interval (seconds)", interval);
+        dialog.Add("Timeout (milliseconds)", timeout);
+        dialog.Add("", applyAll);
+        dialog.Add("", dark);
+        dialog.AddNote("New monitors start with these values. Each monitor can still be tuned from its own settings button. One second is the default interval.");
+        dialog.AddButton("Save", () =>
+        {
+            var updated = _settings with
+            {
+                DefaultIntervalSeconds = (int)interval.Value,
+                DefaultTimeoutMs = (int)timeout.Value,
+                DarkTheme = dark.Checked
+            };
+            if (applyAll.Checked)
+                foreach (var host in _hosts.All) host.Card.ApplyDefaults(updated.DefaultIntervalSeconds, updated.DefaultTimeoutMs);
+            else
+                foreach (var host in _hosts.All.Where(item => item.Card.Address.Length == 0))
+                    host.Card.ApplyDefaults(updated.DefaultIntervalSeconds, updated.DefaultTimeoutMs);
+            AppTheme theme = updated.DarkTheme ? Themes.Dark : Themes.Light;
+            if (!ReferenceEquals(theme, _theme)) ApplyTheme(theme);
+            PersistSettings(updated);
+            dialog.Close();
+        });
+        dialog.AcceptButton = null;
+        dialog.ShowDialog(this);
+    }
+
     private bool SaveLibrary(Action rollback)
     {
         try { Library.Save(); return true; }

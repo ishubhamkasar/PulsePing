@@ -173,6 +173,41 @@ internal static partial class Checks
                 && arrived == 3 && !failed, "Responding hop was not recognized.");
             Assert(!TraceRouteDialog.TryReadHop("Tracing route over a maximum of 24 hops", out _, out _) &&
                 !TraceRouteDialog.TryReadHop(" 25    1 ms", out _, out _), "A non-hop line entered the animation.");
+        }),
+        ("app settings round-trip, clamp and survive damaged files", () =>
+        {
+            string path = Path.Combine(root, Guid.NewGuid().ToString("N"), "settings.json");
+            Assert(AppSettings.Load(path) == AppSettings.Defaults && AppSettings.Defaults.DefaultIntervalSeconds == 1,
+                "A missing settings file did not fall back to the 1-second default.");
+            new AppSettings(5, 1200, true).Save(path);
+            Assert(AppSettings.Load(path) == new AppSettings(5, 1200, true), "Saved settings did not round-trip.");
+            File.WriteAllText(path, "{\"DefaultIntervalSeconds\":999,\"DefaultTimeoutMs\":1}");
+            Assert(AppSettings.Load(path) == new AppSettings(60, 100, false), "Out-of-range settings were not clamped.");
+            File.WriteAllText(path, "{ not json");
+            Assert(AppSettings.Load(path) == AppSettings.Defaults, "A damaged settings file blocked startup defaults.");
+            Assert(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Length == 0, "Settings staging file was left behind.");
+        }),
+        ("new monitors start with the configured default interval and theme", () =>
+        {
+            using var form = new MainForm(new AppSettings(7, 1500, true), settingsPath: null);
+            Assert(ReferenceEquals(Field<AppTheme>(form, "_theme"), Themes.Dark), "Saved dark theme was not applied at startup.");
+            Assert(Cards(form).All(card => Session(card).IntervalSeconds == 7 && Session(card).TimeoutMs == 1500),
+                "Startup monitors ignored the default interval and timeout.");
+            Call(form, "AddCard", false, null!);
+            Assert(Session(Cards(form)[^1]).IntervalSeconds == 7, "A new monitor ignored the default interval.");
+            using var plain = new MainForm();
+            Assert(Cards(plain).All(card => Session(card).IntervalSeconds == 1), "The default interval is no longer 1 second.");
+        }),
+        ("invalid monitor targets are flagged inline without a modal dialog", () =>
+        {
+            RecordedMessageBox.Messages.Clear();
+            using var card = new MonitorCard(Themes.Light, new ControlledPing(), new ControlledScheduler());
+            Field<TextBox>(card, "_address").Text = "not a host!";
+            Call(card, "StartOrPing");
+            Assert(Field<bool>(card, "_invalidAddress") && RecordedMessageBox.Messages.Count == 0 &&
+                Session(card).Target.Length == 0, "Invalid input was not flagged inline.");
+            Field<TextBox>(card, "_address").Text = "127.0.0.1";
+            Assert(!Field<bool>(card, "_invalidAddress"), "Editing did not clear the invalid state.");
         })
     ];
 }

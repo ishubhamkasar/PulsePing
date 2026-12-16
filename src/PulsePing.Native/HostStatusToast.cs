@@ -53,6 +53,10 @@ internal sealed class HostStatusToast : IDisposable
 internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
 {
     private readonly System.Windows.Forms.Timer _dismissTimer = new() { Interval = 30_000 };
+    private readonly System.Windows.Forms.Timer _fadeTimer = new() { Interval = Motion.FrameMilliseconds };
+    private readonly System.Diagnostics.Stopwatch _fadeClock = new();
+    // Opaque enough to read over any wallpaper while still feeling light.
+    private const double RestingOpacity = .94;
     private readonly CardActionButton _close = new()
     {
         Kind = CardActionKind.Close, AccessibleName = "Dismiss host status notification"
@@ -73,6 +77,12 @@ internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
             ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         _close.Click += (_, _) => dismiss(this);
         _dismissTimer.Tick += (_, _) => dismiss(this);
+        _fadeTimer.Tick += (_, _) =>
+        {
+            float t = (float)(_fadeClock.Elapsed.TotalSeconds / Motion.ToastInSeconds);
+            Opacity = RestingOpacity * Motion.EaseOutCubic(t);
+            if (t >= 1) _fadeTimer.Stop();
+        };
         Controls.Add(_close);
     }
 
@@ -102,6 +112,13 @@ internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
         AccessibleName = $"{entry.Host} is {(entry.Status == "Online" ? "up" : "down")}";
         PositionOnDesktop(index);
         UpdateGlass();
+        if (!Motion.Disabled && !SystemInformation.HighContrast)
+        {
+            // Fade in gently rather than popping over the user's work.
+            Opacity = 0;
+            _fadeClock.Restart();
+            _fadeTimer.Start();
+        }
         Show();
         PositionOnDesktop(index);
         _dismissTimer.Start();
@@ -125,7 +142,7 @@ internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
     private void UpdateGlass()
     {
         bool highContrast = SystemInformation.HighContrast;
-        Opacity = highContrast ? 1 : .74;
+        if (!_fadeTimer.Enabled) Opacity = highContrast ? 1 : RestingOpacity;
         BackColor = highContrast ? SystemColors.Window : _theme.Toolbar;
         _close.BackColor = BackColor;
         _close.IconColor = highContrast ? SystemColors.WindowText : _theme.Foreground;
@@ -186,8 +203,8 @@ internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
         g.DrawLines(arrow, [new PointF(centerX - 7, shoulder), new PointF(centerX, tip), new PointF(centerX + 7, shoulder)]);
         g.DrawLine(arrow, centerX, tip, centerX, centerY + (online ? 9 : -9));
 
-        using var title = new Font("Segoe UI", 13, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var detail = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var title = new Font("Segoe UI Variable Text", 13, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var detail = new Font("Segoe UI Variable Text", 13, FontStyle.Regular, GraphicsUnit.Pixel);
         using var text = new SolidBrush(highContrast ? SystemColors.WindowText : _theme.Foreground);
         using var label = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
         string status = online ? "Host is up" : "Host is down";
@@ -199,7 +216,7 @@ internal sealed class HostStatusToastWindow : System.Windows.Forms.Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _dismissTimer.Dispose();
+        if (disposing) { _dismissTimer.Dispose(); _fadeTimer.Dispose(); }
         base.Dispose(disposing);
     }
 }
