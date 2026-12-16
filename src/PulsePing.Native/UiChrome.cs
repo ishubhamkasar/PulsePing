@@ -38,6 +38,26 @@ internal static class Motion
     }
 
     public static bool Disabled => !SystemInformation.UIEffectsEnabled;
+
+    // Windows rounds UI timers to its ~15.6 ms system tick, which caps motion near 32-64 fps and
+    // makes frames uneven. While something is actually animating we ask for 1 ms timer
+    // resolution, and give it back as soon as the last animation stops.
+    private static readonly HashSet<object> FineTimerUsers = new(ReferenceEqualityComparer.Instance);
+    public static void UseFineTimer(object owner, bool active)
+    {
+        bool changed = active ? FineTimerUsers.Add(owner) : FineTimerUsers.Remove(owner);
+        if (!changed) return;
+        try
+        {
+            if (active && FineTimerUsers.Count == 1) _ = timeBeginPeriod(1);
+            else if (!active && FineTimerUsers.Count == 0) _ = timeEndPeriod(1);
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
 }
 
 // Drives short hover and press transitions for many small controls from a single UI timer.
@@ -299,5 +319,73 @@ internal sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         public override Color MenuItemSelected => DrawingTools.Mix(theme.Card, theme.Accent, .12f);
         public override Color SeparatorDark => theme.Separator;
         public override Color SeparatorLight => theme.Separator;
+    }
+}
+
+internal interface IFrameAnimated
+{
+    bool IsAnimating { get; }
+    bool IsDisposed { get; }
+    void AnimationFrame();
+}
+
+// A steady ~60 fps frame source for the monitor cards. Windows UI timers are low-priority
+// messages that land on the 15.6 ms system tick, so motion drifted between 30 and 60 fps.
+// A background thread paces frames with a 1 ms timer and posts one frame at a time to the UI
+// thread; it parks itself as soon as nothing is animating.
+internal static class FrameClock
+{
+    private const double FrameMs = 1000.0 / 60;
+    private static readonly List<IFrameAnimated> Items = [];
+    private static readonly ManualResetEventSlim Running = new(false);
+    private static SynchronizationContext? _ui;
+    private static Thread? _worker;
+    private static int _pending;
+
+    public static void Track(IFrameAnimated item) { if (!Items.Contains(item)) Items.Add(item); }
+    public static void Untrack(IFrameAnimated item) => Items.Remove(item);
+
+    public static void Wake()
+    {
+        if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext context) return;
+        _ui ??= context;
+        if (Running.IsSet) return;
+        Motion.UseFineTimer(typeof(FrameClock), true);
+        Running.Set();
+        if (_worker is not null) return;
+        _worker = new Thread(Loop) { IsBackground = true, Name = "Netping frame clock", Priority = ThreadPriority.AboveNormal };
+        _worker.Start();
+    }
+
+    private static void Loop()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double next = 0;
+        while (true)
+        {
+            Running.Wait();
+            while (clock.Elapsed.TotalMilliseconds < next) Thread.Sleep(1);
+            double now = clock.Elapsed.TotalMilliseconds;
+            // Stay on the frame grid, but never try to catch up on frames already missed.
+            next = Math.Max(next + FrameMs, now + FrameMs * .5);
+            if (Interlocked.Exchange(ref _pending, 1) == 0)
+                _ui?.Post(static _ => Frame(), null);
+        }
+    }
+
+    private static void Frame()
+    {
+        Volatile.Write(ref _pending, 0);
+        bool any = false;
+        foreach (var item in Items.ToArray())
+        {
+            if (item.IsDisposed) { Items.Remove(item); continue; }
+            if (!item.IsAnimating) continue;
+            item.AnimationFrame();
+            any |= item.IsAnimating;
+        }
+        if (any) return;
+        Running.Reset();
+        Motion.UseFineTimer(typeof(FrameClock), false);
     }
 }

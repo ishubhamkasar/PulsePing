@@ -1481,7 +1481,7 @@ internal sealed class HostSettingsDialog : Form
     }
 }
 
-internal sealed class MonitorCard : Control
+internal sealed class MonitorCard : Control, IFrameAnimated
 {
     internal const int MinimumDashboardHeight = 120;
     // Owner drawing uses 96-DPI coordinates; child HWNDs use physical pixels.
@@ -1521,7 +1521,7 @@ internal sealed class MonitorCard : Control
         ShowAlways = true
     };
     private readonly MonitorSession _session;
-    private readonly System.Windows.Forms.Timer _responseAnimationTimer = new() { Interval = Motion.FrameMilliseconds };
+    private readonly System.Windows.Forms.Timer _responseAnimationTimer = new() { Interval = 250 };
     private readonly System.Diagnostics.Stopwatch _animationClock = System.Diagnostics.Stopwatch.StartNew();
     private double _lastEventAnimationSeconds = double.NegativeInfinity;
     private IReadOnlyList<PingEvent> _events => _session.Statistics.Events;
@@ -1694,12 +1694,21 @@ internal sealed class MonitorCard : Control
         BindFeatureTip(_settingsButton, () => "Monitor settings");
 
         _session.Changed += SessionChanged;
-        _responseAnimationTimer.Tick += (_, _) =>
+        // The timer marks "animating" and is a slow watchdog; FrameClock drives the actual frames.
+        _responseAnimationTimer.Tick += (_, _) => AnimationFrame();
+        FrameClock.Track(this);
+        SetTheme(theme);
+    }
+
+    bool IFrameAnimated.IsAnimating => _responseAnimationTimer.Enabled;
+
+    public void AnimationFrame()
+    {
         {
             double duration = ShowResponseSheen ? Math.Max(.72, ResponseSheenSeconds) : .72;
             // Cards with a chart keep animating for the whole interval so the graph glides continuously.
             if (!StatusStrip && (Modern || !CompactMonitor || LogicalHeight >= 380)) duration = Math.Max(duration, ChartScrollSeconds);
-            if (Modern) duration = Math.Max(duration, .8);
+            if (Modern) duration = Math.Max(duration, 2 * PacketLegSeconds + .5);
             bool fading = _animationClock.Elapsed.TotalSeconds - _fadeStart < Motion.StatusFadeSeconds;
             if (!fading && _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds >= duration)
                 _responseAnimationTimer.Stop();
@@ -1714,8 +1723,8 @@ internal sealed class MonitorCard : Control
             // repaint per frame was what made the motion stutter on large, high-DPI cards.
             if (Modern && !fading && !_animBounds.IsEmpty) Invalidate(ToDevice(_animBounds));
             else Invalidate();
-        };
-        SetTheme(theme);
+            Update();
+        }
     }
 
     // The footer is laid out in 96-DPI units, so its repaint band must scale with the display.
@@ -2042,13 +2051,13 @@ internal sealed class MonitorCard : Control
         if (acceptedResponse)
         {
             _lastEventAnimationSeconds = _animationClock.Elapsed.TotalSeconds;
-            _responseAnimationTimer.Start();
+            _responseAnimationTimer.Start(); FrameClock.Wake();
             SampleAccepted?.Invoke(this, _events[^1]);
         }
         if (_status != _fadeStatus && !_shownBody.IsEmpty)
         {
             UpdateStatusFade();
-            _responseAnimationTimer.Start();
+            _responseAnimationTimer.Start(); FrameClock.Wake();
         }
         if (_status != _sinceStatus)
         {
@@ -2075,8 +2084,20 @@ internal sealed class MonitorCard : Control
         bool online = _status == "Online";
         bool offline = _status == "Offline";
         UpdateStatusFade();
-        using (var surface = new SolidBrush(StatusStrip ? _shownHeader : Modern ? _theme.Background : _shownBody))
-            g.FillRectangle(surface, e.ClipRectangle);
+        Rectangle input = StatusStrip ? Rectangle.Empty : FooterBounds().Address;
+        int dividerY = input.Top - 7;
+        if (Modern)
+        {
+            // The soft-shadowed card shell is the costliest part of a frame; it is drawn once into a
+            // cached bitmap and only copied (clipped) on animation frames.
+            var saved = g.CompositingMode;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImage(ModernBackdrop(dividerY), e.ClipRectangle, e.ClipRectangle, GraphicsUnit.Pixel);
+            g.CompositingMode = saved;
+        }
+        else
+            using (var surface = new SolidBrush(StatusStrip ? _shownHeader : _shownBody))
+                g.FillRectangle(surface, e.ClipRectangle);
         g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
@@ -2085,15 +2106,7 @@ internal sealed class MonitorCard : Control
             DrawStatusStrip(g, online ? _theme.Online : offline ? _theme.Offline : _theme.Muted);
             return;
         }
-        Rectangle input = FooterBounds().Address;
-        int dividerY = input.Top - 7;
-        if (Modern)
-        {
-            DrawModernCardShell(g);
-            using var divider = new Pen(DrawingTools.Mix(_shownBody, _theme.Border, .8f));
-            g.DrawLine(divider, ModernInset + 14, dividerY, LogicalWidth - ModernInset - 14, dividerY);
-        }
-        else
+        if (!Modern)
         {
             DrawHeaderBand(g);
             using (var footer = new SolidBrush(FooterColor))
@@ -2154,6 +2167,25 @@ internal sealed class MonitorCard : Control
 
     private RectangleF ModernCard => new(ModernInset, ModernInset,
         Math.Max(1, LogicalWidth - 2 * ModernInset), Math.Max(1, LogicalHeight - 2 * ModernInset));
+
+    private Bitmap? _backdrop;
+    private (Size Size, int Dpi, Color Body, AppTheme Theme, string Status, int Divider) _backdropKey;
+    private Bitmap ModernBackdrop(int dividerY)
+    {
+        var key = (Size, DeviceDpi, _shownBody, _theme, _status, dividerY);
+        if (_backdrop is not null && _backdropKey == key) return _backdrop;
+        _backdrop?.Dispose();
+        _backdrop = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        _backdropKey = key;
+        using var g = Graphics.FromImage(_backdrop);
+        g.Clear(_theme.Background);
+        g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        DrawModernCardShell(g);
+        using var divider = new Pen(DrawingTools.Mix(_shownBody, _theme.Border, .8f));
+        g.DrawLine(divider, ModernInset + 14, dividerY, LogicalWidth - ModernInset - 14, dividerY);
+        return _backdrop;
+    }
 
     private void DrawModernCardShell(Graphics g)
     {
@@ -2295,7 +2327,7 @@ internal sealed class MonitorCard : Control
         {
             using var smallFont = PaintInterface(7.5f, FontStyle.Bold);
             using var timeFont = new Font(Typography.MonoFamily, 8.5f * 96f / 72f, FontStyle.Bold, GraphicsUnit.Pixel);
-            string time = latest is null ? "—" : latest.Success ? $"{latest.Latency} ms" : "timeout";
+            string time = latest is null ? "—" : latest.Success ? $"{ShownLatency(latest):0} ms" : "timeout";
             SizeF timeSize = g.MeasureString(time, timeFont, PointF.Empty, typographic);
             using (var timeBrush = new SolidBrush(latest is null ? _theme.Muted : LatencyTone(latest)))
                 g.DrawString(time, timeFont, timeBrush, right - timeSize.Width, pathY - timeSize.Height / 2, typographic);
@@ -2306,6 +2338,10 @@ internal sealed class MonitorCard : Control
                 g.DrawString("You", smallFont, muted, x, pathY - you.Height / 2 - .5f, typographic);
                 trackLeft = x + you.Width + 8;
             }
+            // The "You" end is a small node matching the packet colour.
+            using (var youNode = new SolidBrush(Color.FromArgb(DarkTheme ? 200 : 170, SparkTeal)))
+                g.FillEllipse(youNode, trackLeft, pathY - 3f, 6, 6);
+            trackLeft += 11;
             float hostX = right - timeSize.Width - 14;
             float trackRight = hostX - 9;
             if (trackRight - trackLeft > 12)
@@ -2320,7 +2356,7 @@ internal sealed class MonitorCard : Control
                 g.FillEllipse(hostDot, hostX - 4.5f, pathY - 4.5f, 9, 9);
             if (!Motion.Disabled && latest is not null && trackRight - trackLeft > 12)
                 DrawModernPacket(g, trackLeft, trackRight, hostX, pathY, latest.Success);
-            _animBounds = new RectangleF(x - 4, pathY - 14, right - x + 8, 28);
+            _animBounds = new RectangleF(x - 4, pathY - 16, right - x + 8, 32);
         }
 
         // The sparkline takes the remaining height (capped so huge cards stay calm), centred.
@@ -2337,6 +2373,14 @@ internal sealed class MonitorCard : Control
             var chartBand = RectangleF.Inflate(frame, 6, 34);
             _animBounds = _animBounds.IsEmpty ? chartBand : RectangleF.Union(_animBounds, chartBand);
         }
+    }
+
+    // The path-row latency counts smoothly from the previous reply to the new one.
+    private double ShownLatency(PingEvent latest)
+    {
+        if (Motion.Disabled || _events.Count < 2 || _events[^2] is not { Success: true } previous) return latest.Latency;
+        double t = Motion.EaseOutCubic((float)((_animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds) / .35));
+        return previous.Latency + (latest.Latency - previous.Latency) * t;
     }
 
     private void DrawModernMetrics(Graphics g, float x, float right, float top)
@@ -2470,50 +2514,89 @@ internal sealed class MonitorCard : Control
         if (!_chartFrame.IsEmpty) Invalidate(ToDevice(RectangleF.Inflate(_chartFrame, 6, 34)));
     }
 
+    // One ping = one full trip: the packet always crosses the whole path and comes back over a
+    // fixed, eased duration. The latency itself is shown by the number, not by travel distance.
+    internal const double PacketLegSeconds = .45;
+
     private void DrawModernPacket(Graphics g, float trackLeft, float trackRight, float hostX, float y, bool success)
     {
         double age = _animationClock.Elapsed.TotalSeconds - _lastEventAnimationSeconds;
-        const double leg = .42, trailStep = .022;
-        if (age < 0 || age >= 2 * leg) return;
-        // Position of the packet at a given age; null before it leaves or once a lost packet stops.
-        float? At(double a)
+        const double leg = PacketLegSeconds, trailStep = .016;
+        const int trail = 9;
+        if (age < 0 || age >= 2 * leg + .5) return;
+        float span = trackRight - trackLeft;
+        // Position (and alpha) of the packet at a given age; lost packets fade out mid-path.
+        (float X, float Alpha, bool Out)? At(double a)
         {
             if (a < 0) return null;
-            if (a < leg) return trackLeft + (trackRight - trackLeft) * Motion.SmoothStep((float)(a / leg));
-            if (!success) return null;
-            return trackRight - (trackRight - trackLeft) * Motion.SmoothStep((float)Math.Min(1, (a - leg) / leg));
+            if (a < leg) return (trackLeft + span * Motion.SmoothStep((float)(a / leg)), 1, true);
+            if (!success)
+            {
+                return null;
+            }
+            if (a >= 2 * leg) return null;
+            float t = Motion.SmoothStep((float)((a - leg) / leg));
+            return (trackRight - span * t, 1 - Motion.SmoothStep(Math.Clamp((t - .8f) / .2f, 0, 1)), false);
         }
-        bool outbound = age < leg;
-        Color color = outbound ? SparkBlue : success ? _theme.Online : _theme.Offline;
-        // Fade only during the last third of the return leg, so the packet stays readable.
-        float alpha = outbound ? 1 : 1 - Motion.SmoothStep(Math.Clamp((float)((age - leg) / leg - .66f) / .34f, 0, 1));
-        if (!outbound && !success)
+        Color outColor = SparkBlue, backColor = success ? SparkTeal : _theme.Offline;
+
+        // Host pulse: a soft ring that expands from the host as the reply lands.
+        double landed = age - leg;
+        if (landed >= 0 && landed < .5)
         {
-            // Lost: the packet swells and fades at the host.
-            float t = Motion.EaseOutCubic((float)((age - leg) / leg));
-            float swell = 3.3f * (1 + 1.4f * t);
-            using var lostHalo = new SolidBrush(Color.FromArgb((int)(70 * (1 - t)), color));
-            g.FillEllipse(lostHalo, hostX - swell * 2, y - swell * 2, swell * 4, swell * 4);
-            using var lostDot = new SolidBrush(Color.FromArgb((int)(255 * (1 - t)), color));
-            g.FillEllipse(lostDot, hostX - swell, y - swell, swell * 2, swell * 2);
+            float t = Motion.EaseOutCubic((float)(landed / .5));
+            float r = 5 + 11 * t;
+            Color pulseColor = success ? _theme.Online : _theme.Offline;
+            using var pulse = new Pen(Color.FromArgb((int)((DarkTheme ? 150 : 120) * (1 - t)), pulseColor), 1.6f);
+            g.DrawEllipse(pulse, hostX - r, y - r, r * 2, r * 2);
+        }
+
+        if (!success && age >= leg && age < 2 * leg)
+        {
+            // Lost: the request reaches the host side and dissolves in soft red.
+            float t = (float)((age - leg) / leg);
+            float fx = trackRight - span * .12f * Motion.EaseOutCubic(t);
+            float fadeOut = 1 - Motion.SmoothStep(t);
+            float r = 3.4f + 3f * t;
+            using var halo = new SolidBrush(Color.FromArgb((int)(60 * fadeOut), _theme.Offline));
+            g.FillEllipse(halo, fx - r * 2.2f, y - r * 2.2f, r * 4.4f, r * 4.4f);
+            using var lostDot = new SolidBrush(Color.FromArgb((int)(220 * fadeOut), _theme.Offline));
+            g.FillEllipse(lostDot, fx - r, y - r, r * 2, r * 2);
             return;
         }
-        // A short soft trail behind the packet, sampled at earlier moments of the same motion.
-        for (int k = 4; k >= 1; k--)
+        if (At(age) is not { } now) return;
+        var (px, alpha, outbound) = now;
+        Color color = outbound ? outColor : backColor;
+
+        // The path lights up behind the packet: a short gradient streak along the track.
+        if (At(Math.Max(outbound ? 0 : leg, age - trail * trailStep)) is { } tailPoint && tailPoint.X is var tailX && Math.Abs(px - tailX) > 1)
         {
-            if (At(age - k * trailStep) is not float tx) continue;
-            if ((age - k * trailStep < leg) != outbound) continue;
-            float fade = (1 - k / 5f) * .45f * alpha;
-            float r = 3.3f * (1 - k * .12f);
+            float from = Math.Min(tailX, px), to = Math.Max(tailX, px);
+            Color head = Color.FromArgb((int)((DarkTheme ? 170 : 140) * alpha), color), tail = Color.FromArgb(0, color);
+            using var streak = new LinearGradientBrush(new RectangleF(from - 1, y - 2, to - from + 2, 4),
+                outbound ? tail : head, outbound ? head : tail, LinearGradientMode.Horizontal);
+            using var streakPen = new Pen(streak, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(streakPen, from, y, to, y);
+        }
+        // Comet trail: earlier positions of the same motion, fading and shrinking.
+        for (int k = trail; k >= 1; k--)
+        {
+            if (At(age - k * trailStep) is not { } ghostPoint || ghostPoint.Out != outbound) continue;
+            var (tx, ta, _) = ghostPoint;
+            float fade = (1 - k / (float)(trail + 1)) * .5f * ta * alpha;
+            float r = 3.4f * (1 - k * .07f);
             using var ghost = new SolidBrush(Color.FromArgb((int)(255 * fade), color));
             g.FillEllipse(ghost, tx - r, y - r, r * 2, r * 2);
         }
-        if (At(age) is not float px) return;
-        float glow = 7.5f, core = 3.4f;
-        using var halo = new SolidBrush(Color.FromArgb((int)(64 * alpha), color));
-        g.FillEllipse(halo, px - glow, y - glow, glow * 2, glow * 2);
-        using var dot = new SolidBrush(Color.FromArgb((int)(255 * alpha), color));
-        g.FillEllipse(dot, px - core, y - core, core * 2, core * 2);
+        float glow = 8f, core = 3.6f;
+        using (var outer = new SolidBrush(Color.FromArgb((int)((DarkTheme ? 46 : 34) * alpha), color)))
+            g.FillEllipse(outer, px - glow * 1.5f, y - glow * 1.5f, glow * 3, glow * 3);
+        using (var halo = new SolidBrush(Color.FromArgb((int)((DarkTheme ? 96 : 76) * alpha), color)))
+            g.FillEllipse(halo, px - glow, y - glow, glow * 2, glow * 2);
+        using (var dot = new SolidBrush(Color.FromArgb((int)(255 * alpha), color)))
+            g.FillEllipse(dot, px - core, y - core, core * 2, core * 2);
+        using (var spark = new SolidBrush(Color.FromArgb((int)(220 * alpha), Color.White)))
+            g.FillEllipse(spark, px - 1.3f, y - 1.3f, 2.6f, 2.6f);
     }
 
     private void DrawHeaderBand(Graphics g)
@@ -3269,6 +3352,8 @@ internal sealed class MonitorCard : Control
         if (disposing)
         {
             _responseAnimationTimer.Dispose();
+            FrameClock.Untrack(this);
+            _backdrop?.Dispose();
             _session.Changed -= SessionChanged;
             _session.Dispose();
             _toolTips.Dispose();
